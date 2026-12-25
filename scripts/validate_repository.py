@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Iterable
@@ -51,6 +52,9 @@ MARKDOWN_RULES = {
         "## Token Efficiency",
     ],
 }
+
+ROADMAP_PATH = "docs/ROADMAP.md"
+ROADMAP_PAGE_PATH = "docs/roadmap.html"
 
 
 def _tracked_files(root: Path) -> list[str]:
@@ -102,6 +106,99 @@ def _validate_scenarios(root: Path) -> list[str]:
     return errors
 
 
+def _roadmap_statuses(content: str) -> dict[int, str]:
+    """Phase number to state, from the rows of the phase table."""
+    rows = re.findall(
+        r"^\|\s*\*\*(\d+)\b[^|]*\|\s*`([^`]+)`", content, flags=re.MULTILINE
+    )
+    return {int(number): status for number, status in rows}
+
+
+def _roadmap_dependencies(content: str) -> dict[int, set[int]]:
+    """Phase number to the phases it depends on, from the Mermaid arrows."""
+    dependencies: dict[int, set[int]] = {}
+    for block in re.findall(r"^```mermaid\n(.*?)^```", content, re.DOTALL | re.MULTILINE):
+        for line in block.splitlines():
+            nodes = [re.match(r"\s*P(\d+)\b", part) for part in line.split("-->")]
+            for before, after in zip(nodes, nodes[1:]):
+                if before and after:
+                    dependencies.setdefault(int(after[1]), set()).add(int(before[1]))
+    return dependencies
+
+
+def _phase_names(numbers: set[int]) -> str:
+    return ", ".join(f"Phase {number}" for number in sorted(numbers)) or "nothing"
+
+
+def _validate_roadmap_page(root: Path) -> list[str]:
+    roadmap, page = root / ROADMAP_PATH, root / ROADMAP_PAGE_PATH
+    if not roadmap.exists():
+        return []
+    if not page.exists():
+        return [f"{ROADMAP_PAGE_PATH}: missing, {ROADMAP_PATH} exists"]
+    block = re.search(
+        r'<script type="application/json" id="roadmap-data">(.*?)</script>',
+        page.read_text(encoding="utf-8"),
+        flags=re.DOTALL,
+    )
+    if block is None:
+        return [f"{ROADMAP_PAGE_PATH}: missing roadmap-data block"]
+    try:
+        data = json.loads(block[1])
+        phases = data["phases"]
+        current = data["currentPhase"]
+        number_of = {phase["id"]: phase["number"] for phase in phases}
+        listed = [
+            (
+                phase["number"],
+                phase["status"],
+                {number_of[name] for name in phase["dependsOn"]},
+            )
+            for phase in phases
+        ]
+    except json.JSONDecodeError as exc:
+        return [f"{ROADMAP_PAGE_PATH}: invalid JSON: {exc.msg}"]
+    except (KeyError, TypeError) as exc:
+        return [f"{ROADMAP_PAGE_PATH}: malformed roadmap-data: {exc}"]
+
+    content = roadmap.read_text(encoding="utf-8")
+    statuses = _roadmap_statuses(content)
+    dependencies = _roadmap_dependencies(content)
+    errors: list[str] = []
+    seen: set[int] = set()
+    for number, status, depends_on in listed:
+        prefix = f"{ROADMAP_PAGE_PATH}: Phase {number}"
+        if number in seen:
+            errors.append(f"{prefix} is listed more than once")
+            continue
+        seen.add(number)
+        if number not in statuses:
+            errors.append(
+                f"{prefix} is listed as {status}, {ROADMAP_PATH} does not have it"
+            )
+            continue
+        if status != statuses[number]:
+            errors.append(
+                f"{prefix} status is {status}, {ROADMAP_PATH} says {statuses[number]}"
+            )
+        expected = dependencies.get(number, set())
+        if depends_on != expected:
+            errors.append(
+                f"{prefix} depends on {_phase_names(depends_on)}, "
+                f"{ROADMAP_PATH} says {_phase_names(expected)}"
+            )
+    for number in sorted(set(statuses) - seen):
+        errors.append(
+            f"{ROADMAP_PAGE_PATH}: Phase {number} is missing, "
+            f"{ROADMAP_PATH} lists it as {statuses[number]}"
+        )
+    if current not in number_of:
+        errors.append(
+            f"{ROADMAP_PAGE_PATH}: currentPhase {current} is not a listed phase"
+        )
+    return errors
+
+
 def _validate_tracked_files(tracked_files: Iterable[str]) -> list[str]:
     return [
         f"{path}: raw session file is tracked"
@@ -119,6 +216,7 @@ def validate_repository(
     return [
         *_validate_markdown(root),
         *_validate_scenarios(root),
+        *_validate_roadmap_page(root),
         *_validate_tracked_files(tracked),
     ]
 

@@ -42,6 +42,7 @@ import { createClaudeWebSearch } from "../web/claude-web-search.js";
 import { assistantDataRoot } from "./checks.js";
 import { claimInstance } from "./instance.js";
 import { makeRoomInOwnLog } from "./log-file.js";
+import { keepStartNotice } from "./start-notice.js";
 
 function transcriptionIfReady(
   root: string,
@@ -198,7 +199,9 @@ export async function serveAssistant(
         `${setting.telegramOwner} is not set: no chat can read notes from the terminal or indexed files.\n`,
       );
     }
-    io.stdout(modelNotice(telegramConfig.ownerId, deps));
+    const notice = modelNotice(telegramConfig.ownerId, deps);
+    io.stdout(notice);
+    keepStartNotice(dataRoot, notice);
     if (webSearch !== undefined) {
       io.stdout(
         `Web search is on: the words of a person who asks for it leave this machine through ${webSearch}.\n`,

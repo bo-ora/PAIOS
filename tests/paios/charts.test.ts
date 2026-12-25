@@ -40,6 +40,12 @@ for (const [written, first] of [
   ["1,5 млн", 1_500_000],
   ["−40", -40],
   ["-40", -40],
+  ["0,750 кг", 0.75],
+  ["0.500 kg", 0.5],
+  ["-0,750", -0.75],
+  ["0.000", 0],
+  ["12,000", 12_000],
+  ["1,250", 1_250],
 ] as const) {
   test(`"${written}" is read as ${first}`, () => {
     assert.equal(valuesIn(written)[0], first);
@@ -50,6 +56,13 @@ test("a number that can be read in several ways has every reading", () => {
   assert.deepEqual(valuesIn("on May 12 300 for food"), [12_300, 12, 300]);
   assert.deepEqual(valuesIn("1,200"), [1_200, 1.2]);
   assert.deepEqual(valuesIn("food -300"), [-300, 300]);
+});
+
+test("a number that begins with a zero is never read as grouped thousands", () => {
+  assert.deepEqual(valuesIn("0,750 кг"), [0.75]);
+  assert.deepEqual(valuesIn("0.500 kg"), [0.5]);
+  assert.deepEqual(valuesIn("score 0 750"), [0, 750]);
+  assert.deepEqual(findCopied(["0,750"], ["Сир: 0,750 кг"]), [0.75]);
 });
 
 test("dates, times, card numbers, and words are no numbers", () => {
@@ -248,12 +261,17 @@ test("long texts are cut, and emoji are left out as the font has none", () => {
 
 const markColor = "#257de0";
 
-/** How many separate marks one row of the image crosses. */
-function marksInRow({ width, at }: Pixels, y: number): number {
-  let marks = 0;
-  for (let x = 1; x < width; x += 1) {
-    if (at(x, y) === markColor && at(x - 1, y) !== markColor) {
-      marks += 1;
+/** The middle of every separate mark that one row of the image crosses. */
+function marksInRow({ width, at }: Pixels, y: number): number[] {
+  const marks: number[] = [];
+  let from: number | undefined;
+  for (let x = 0; x <= width; x += 1) {
+    const isMark = x < width && at(x, y) === markColor;
+    if (isMark) {
+      from ??= x;
+    } else if (from !== undefined) {
+      marks.push((from + x - 1) / 2);
+      from = undefined;
     }
   }
   return marks;
@@ -261,13 +279,25 @@ function marksInRow({ width, at }: Pixels, y: number): number {
 
 test("the image shows a bar for every point, as high as its value", async () => {
   const spec = chart([10, 20, 30, 40, 50, 60]);
+  const drawing = readDrawing(drawChart(spec));
   const image = readPng(await paintChart(drawChart(spec)));
   assert.deepEqual([image.width, image.height], [1_080, 900]);
   assert.equal(image.at(0, 0), "#ffffff");
-  const base = numberOf(classed(readDrawing(drawChart(spec)), "baseline")[0], "y1");
-  assert.equal(marksInRow(image, Math.round(base) - 12), 6);
-  const highest = marksInRow(image, Math.round(base * 0.45));
-  assert.ok(highest > 0 && highest < 6);
+
+  const labels = classed(drawing, "label");
+  const barsAcross = (value: number): string[] => {
+    // The scale runs from the baseline to the highest line of the grid, at 60.
+    assert.equal(written(drawing, "tick").at(-1), "60");
+    const base = numberOf(classed(drawing, "baseline")[0], "y1");
+    const top = numberOf(classed(drawing, "grid").at(-1), "y1");
+    const row = Math.round(base - ((base - top) * value) / 60);
+    return marksInRow(image, row).map((middle) => {
+      const label = labels.find((one) => Math.abs(numberOf(one, "x") - middle) <= 2);
+      return label === undefined ? `nothing at ${middle}` : textIn(label);
+    });
+  };
+  assert.deepEqual(barsAcross(5), ["P1", "P2", "P3", "P4", "P5", "P6"]);
+  assert.deepEqual(barsAcross(45), ["P5", "P6"]);
 });
 
 /** The dark spots in a part of an image, as one text to compare. */

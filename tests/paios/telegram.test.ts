@@ -35,6 +35,7 @@ import {
   answerQuestion,
   formatAnswerReply,
   handleConversation,
+  personalFactPattern,
   summarizeRecords,
 } from "../../src/paios/telegram/ask.js";
 import { captureMessage } from "../../src/paios/telegram/capture.js";
@@ -229,6 +230,40 @@ test("handleConversation assist still routes genuine recall phrasings to grounde
     assert.match(reply, /grounded lookup/i, text);
   }
   assert.equal(converseCalls.length, 0); // never open invention for recall
+});
+
+test("a question about the asker's own things is known in Ukrainian and English", () => {
+  for (const text of [
+    "підсумуй мої плани",
+    "Мій лікар",
+    "де моя машина?",
+    "моє авто",
+    "коли відпустка мого сина",
+    "адреса моєї школи",
+    "що подарувати моєму сину",
+    "що в моїй сумці",
+    "знайди мою нотатку",
+    "що було на моїм столі",
+    "дати моїх поїздок",
+    "що з моїми речами",
+    "разом із моєю сестрою",
+    "what is my blood pressure",
+    "is it mine",
+  ]) {
+    assert.ok(personalFactPattern.test(text), text);
+  }
+  for (const text of [
+    "де найближча мийка",
+    "помою посуд",
+    "діти миються і моються",
+    "яка це мова",
+    "купи мотор",
+    "твої плани",
+    "the army marches",
+    "a gold mineshaft",
+  ]) {
+    assert.ok(!personalFactPattern.test(text), text);
+  }
 });
 
 test("handleConversation assist personal-fact routes through grounded retrieval", async () => {

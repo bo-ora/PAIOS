@@ -338,7 +338,7 @@ export async function summarizeRecords(
 // (a false positive merely yields a harmless "couldn't find" reply, while a
 // false negative risks an ungrounded personal claim), but the pattern is kept
 // tight enough that ordinary advice/how-to questions stay in open assist:
-//   1. possessives — "my"/"mine";
+//   1. possessives — "my"/"mine", and "мій" in all its forms;
 //   2. interrogative recall — "do/does/did I have/note/save/record/…";
 //   3. first-person declarative recall — "I noted/saved/recorded/…";
 //   4. perfect-tense recall questions — "have/had I …".
@@ -346,8 +346,9 @@ export async function summarizeRecords(
 // advice modals with a bare subject ("can/could/should/would/will I …",
 // "was/were/am I …"), and bare "I have/had" ("I have a question …"), which are
 // ordinary conversational requests rather than questions about stored facts.
+// `\b` knows only Latin letters, so the Ukrainian words are bounded by \p{L}.
 export const personalFactPattern =
-  /\b(my|mine)\b|\b(do|does|did)\s+i\s+(have|had|noted?|recorded?|saved?|wrote|written|said|mentioned?|told|logged?|captured?)\b|\bi\s+(noted|recorded|saved|wrote|said|mentioned|told|logged|captured)\b|\b(have|has|had)\s+i\b/i;
+  /(?<!\p{L})(мій|мо(я|є|ї|ю|го|єї|їй|єю|єму|му|їм|їх|їми))(?!\p{L})|\b(my|mine)\b|\b(do|does|did)\s+i\s+(have|had|noted?|recorded?|saved?|wrote|written|said|mentioned?|told|logged?|captured?)\b|\bi\s+(noted|recorded|saved|wrote|said|mentioned|told|logged|captured)\b|\b(have|has|had)\s+i\b/iu;
 
 export interface ConversationDeps extends ScopedMemory {
   synthesis: AnswerSynthesisProvider;
@@ -355,6 +356,40 @@ export interface ConversationDeps extends ScopedMemory {
   timeZone?: string;
   /** Absent where none may be used, or none is known. */
   preferences?: SuppliedPreferences;
+}
+
+/** Records the question and its reply as turns of the conversation. */
+async function asTurn(
+  store: DialogueStore,
+  key: string,
+  question: string,
+  answer: () => Promise<string>,
+): Promise<string> {
+  store.appendTurn(key, { role: "user", text: question, at: Date.now() });
+  const reply = await answer();
+  store.appendTurn(key, { role: "assistant", text: reply, at: Date.now() });
+  return reply;
+}
+
+/** Answers only from what is stored, in either mode; assist mode says so. */
+export async function answerFromRecords(
+  deps: ConversationDeps,
+  key: string,
+  question: string,
+  store: DialogueStore,
+): Promise<string> {
+  const label =
+    store.getMode(key) === "assist" ? "[assist · grounded lookup]\n" : "";
+  return asTurn(store, key, question, async () => {
+    const result = await answerQuestion(
+      deps,
+      question,
+      deps.synthesis,
+      deps.timeZone,
+      deps.preferences,
+    );
+    return `${label}${formatAnswerReply(result)}`;
+  });
 }
 
 /**
@@ -370,28 +405,10 @@ export async function handleConversation(
   question: string,
   store: DialogueStore,
 ): Promise<string> {
-  store.appendTurn(key, { role: "user", text: question, at: Date.now() });
-  const mode = store.getMode(key);
-  let reply: string;
-  if (mode === "grounded") {
-    const result = await answerQuestion(
-      deps,
-      question,
-      deps.synthesis,
-      deps.timeZone,
-      deps.preferences,
-    );
-    reply = formatAnswerReply(result);
-  } else if (personalFactPattern.test(question)) {
-    const result = await answerQuestion(
-      deps,
-      question,
-      deps.synthesis,
-      deps.timeZone,
-      deps.preferences,
-    );
-    reply = `[assist · grounded lookup]\n${formatAnswerReply(result)}`;
-  } else {
+  if (store.getMode(key) === "grounded" || personalFactPattern.test(question)) {
+    return answerFromRecords(deps, key, question, store);
+  }
+  return asTurn(store, key, question, async () => {
     // Exclude the just-appended user turn; it is passed as `message`.
     const context = store.recentTurns(key).slice(0, -1);
     const result = await deps.synthesis.converse({
@@ -401,10 +418,8 @@ export async function handleConversation(
         ? {}
         : { preferences: deps.preferences }),
     });
-    reply = `[assist] ${result.reply}`;
-  }
-  store.appendTurn(key, { role: "assistant", text: reply, at: Date.now() });
-  return reply;
+    return `[assist] ${result.reply}`;
+  });
 }
 
 export function formatAnswerReply(result: AskResult): string {

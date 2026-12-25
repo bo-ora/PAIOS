@@ -24,6 +24,9 @@ import {
   readState,
 } from "../../src/paios/assistant-process/instance.js";
 import type { CliIo } from "../../src/paios/cli-context.js";
+import { createPeople, Grant } from "../../src/paios/people/people.js";
+import type { MainModel } from "../../src/paios/synthesis/select.js";
+import { createChatRegistry } from "../../src/paios/telegram/chat-registry.js";
 import { addNote } from "../../src/paios/knowledge/records.js";
 import { fakeToken } from "./fake-telegram.js";
 import { loopbackBotApi } from "./loopback.js";
@@ -50,6 +53,21 @@ function captureOutput(): { io: CliIo; text: () => string } {
     output.push(text);
   };
   return { io: { stdout: write, stderr: write }, text: () => output.join("") };
+}
+
+/** A PATH on which the tool of the subscription is one that only fails. */
+function pathWithStandIn(system: RunningSystem): string {
+  const folder = join(system.root, ".local", "tools");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  return `${folder}:/usr/bin:/bin`;
+}
+
+/** The lines that tell which cloud model serves whom. */
+function modelNotices(output: string): string[] {
+  return output
+    .split("\n")
+    .filter((line) => /private chat is served by|serves nobody|which model serves/.test(line));
 }
 
 // One after another: making a repository holds up this process, and with it the
@@ -106,6 +124,66 @@ describe("the assistant commands", () => {
     assert.equal(statSync(log).mode & 0o777, 0o600);
   });
 
+  for (const { name, settings, chosen, says } of [
+    {
+      name: "a cloud main model",
+      settings: { PAIOS_MAIN_MODEL: "claude-subscription" },
+      says: /served by claude-subscription: .*leave this machine/,
+    },
+    { name: "the local model", settings: {} },
+    {
+      name: "a cloud model chosen in the chat",
+      settings: {},
+      chosen: "claude-subscription",
+      says: /served by claude-subscription: .*leave this machine/,
+    },
+    {
+      name: "the local model chosen in the chat",
+      settings: { PAIOS_MAIN_MODEL: "claude-subscription" },
+      chosen: "local",
+    },
+    {
+      name: "a cloud main model and no owner",
+      settings: {
+        PAIOS_MAIN_MODEL: "claude-subscription",
+        TELEGRAM_OWNER_ID: undefined,
+        TELEGRAM_ALLOWED_CHAT_IDS: "100",
+      },
+      says: /serves nobody/,
+    },
+  ] as {
+    name: string;
+    settings: Record<string, string | undefined>;
+    chosen?: MainModel;
+    says?: RegExp;
+  }[]) {
+    test(`start tells what serve tells of the model, with ${name}`, async (t) => {
+      const system = await openSystem(t);
+      system.settings(settings);
+      if (chosen !== undefined) {
+        const people = createPeople(system.dataRoot, { ownerId: "100" });
+        const grant = people.authorize(people.identify("100"), "manage permissions");
+        assert.ok(grant instanceof Grant);
+        createChatRegistry(system.dataRoot).chooseModel(
+          grant,
+          { channel: "telegram", chatId: "100" },
+          chosen,
+        );
+      }
+      const terminal = { PATH: pathWithStandIn(system) };
+      const started = await system.run("start", terminal);
+      assert.equal(started.exitCode, 0, started.stderr);
+      const served = modelNotices(system.log);
+      assert.equal(served.length, says === undefined ? 0 : 1);
+      assert.match(served[0] ?? "", says ?? /^$/);
+      assert.deepEqual(modelNotices(started.stdout), served);
+
+      const again = await system.run("start", terminal);
+      assert.match(again.stdout, /already running/);
+      assert.deepEqual(modelNotices(again.stdout), served);
+    });
+  }
+
   test("start tells why the assistant ended at once", async (t) => {
     const system = await openSystem(t);
     system.telegram.telegram.refusing.add("getUpdates");
@@ -119,6 +197,8 @@ describe("the assistant commands", () => {
   test("start says when Telegram cannot be reached, and the assistant keeps trying", async (t) => {
     const system = await openSystem(t);
     const { telegram } = system.telegram;
+    const path = pathWithStandIn(system);
+    system.settings({ PAIOS_MAIN_MODEL: "claude-subscription" });
     telegram.failing.add("getUpdates");
     const { io, text } = captureOutput();
     const exitCode = await startAssistant(
@@ -134,14 +214,17 @@ describe("the assistant commands", () => {
         launch: {
           program: fileURLToPath(new URL("./loopback-cli.js", import.meta.url)),
           environment: {
-            PATH: process.env.PATH,
+            PATH: path,
             [loopbackBotApi]: system.telegram.address,
           },
         },
       },
-      { readyWithin: 2_500 },
+      { readyWithin: 6_000 },
     );
     assert.equal(exitCode, 1);
+    const [notice] = modelNotices(system.log);
+    assert.match(notice ?? "", /leave this machine/);
+    assert.deepEqual(modelNotices(text()), [notice]);
     assert.match(text(), /^bot: not connected$/m);
     assert.match(text(), /keeps trying/);
     await until(

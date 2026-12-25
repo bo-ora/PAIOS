@@ -44,9 +44,9 @@ function scan(text) {
                     report.resetsAt = window?.resetsAt ?? null;
                 }
             }
-            // A status other than "allowed" means the window is at or near its limit.
+            // A status other than "allowed" means the window is at its limit: full.
             if (typeof info.status === 'string' && info.status !== 'allowed' && report.utilization < 1) {
-                report.utilization = Math.max(report.utilization, 0.99);
+                report.utilization = 1;
                 report.window ??= info.rateLimitType ?? null;
                 report.resetsAt ??= info.resetsAt ?? null;
             }

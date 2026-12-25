@@ -15,6 +15,9 @@
 #   scripts/build-loop.sh            run the loop
 #   scripts/build-loop.sh --check    report readiness and progress, run nothing
 #
+# Exit status: 0 done, 1 a guard stopped it, 2 not ready, 3 stopped for
+# credits, 4 stopped by the STOP file.
+#
 # Settings (environment variables, all optional):
 #   BUILD_LOOP_MAX_ROUNDS      stop after this many rounds            (40)
 #   BUILD_LOOP_MAX_HOURS       stop after this many hours             (20)
@@ -41,7 +44,8 @@ MAX_ROUNDS="${BUILD_LOOP_MAX_ROUNDS:-40}"
 MAX_HOURS="${BUILD_LOOP_MAX_HOURS:-20}"
 STALL_ROUNDS="${BUILD_LOOP_STALL_ROUNDS:-3}"
 ROUND_MINUTES="${BUILD_LOOP_ROUND_MINUTES:-90}"
-USAGE_CEILING="${BUILD_LOOP_USAGE_CEILING:-0.80}"
+# Set but empty is a mistake, not a request for the default: preflight refuses it.
+USAGE_CEILING="${BUILD_LOOP_USAGE_CEILING-0.80}"
 PROBE_MINUTES="${BUILD_LOOP_PROBE_MINUTES:-5}"
 LIMIT_WAIT_MIN="${BUILD_LOOP_LIMIT_WAIT_MIN:-15}"
 BRANCH="${BUILD_LOOP_BRANCH:-build/telegram-assistant}"
@@ -52,11 +56,10 @@ STATE_DIR="$ROOT/.local/build-loop"
 LOG="$STATE_DIR/loop.log"
 STOP_FILE="$STATE_DIR/STOP"
 BLOCKED_FILE="$STATE_DIR/BLOCKED.md"
+LOCK="$STATE_DIR/lock"
 PROMPT_FILE="$ROOT/scripts/build-loop-prompt.md"
 USAGE_TOOL="$ROOT/scripts/build-loop-usage.mjs"
 STORY_DIR="$ROOT/tests/assistant"
-
-mkdir -p "$STATE_DIR"
 
 # Subscription sign-in only. An API key or a cloud-provider switch would bill
 # per token, so none may reach a session.
@@ -146,8 +149,10 @@ subscription_sign_in() {
     '
 }
 
+# Everything a run needs before it starts. Only reads, so "--check" can use it.
 preflight() {
     local problems=0
+    local share='^(0?\.[0-9]*[1-9][0-9]*|1(\.0+)?)$'
     if ! command -v "$CLAUDE" >/dev/null 2>&1; then
         echo "missing: the '$CLAUDE' command (Claude Code CLI) is not on PATH"
         problems=1
@@ -168,6 +173,23 @@ preflight() {
             problems=1
             ;;
     esac
+    # A value that does not compare as a number would switch the ceiling off.
+    if ! [[ "$USAGE_CEILING" =~ $share ]]; then
+        echo "refused: usage ceiling '$USAGE_CEILING' is not a number above 0 and at most 1, such as 0.80"
+        problems=1
+    fi
+    if ! subscription_sign_in; then
+        echo "Claude Code is not signed in with a Claude subscription."
+        problems=1
+    fi
+    if [ -e "$LOCK" ]; then
+        echo "Another build loop is running (or left $LOCK behind)."
+        problems=1
+    fi
+    if [ -n "$(git status --porcelain)" ]; then
+        echo "The working tree has uncommitted changes. Commit or stash them first."
+        problems=1
+    fi
     return "$problems"
 }
 
@@ -185,27 +207,56 @@ report() {
 }
 
 if [ "${1:-}" = "--check" ]; then
-    preflight && echo "Ready to run." || echo "Not ready: fix the items above."
+    ready=1
+    preflight || ready=0
+    if [ -e "$STOP_FILE" ]; then
+        echo "A STOP file is present. Remove $STOP_FILE to run."
+        ready=0
+    fi
+    [ "$ready" -eq 1 ] && echo "Ready to run." || echo "Not ready: fix the items above."
     report
+    [ "$ready" -eq 1 ] || exit 2
     exit 0
 fi
 
 preflight || { echo "Not ready: fix the items above." >&2; exit 2; }
-subscription_sign_in || { echo "Not ready: Claude Code is not signed in with a Claude subscription." >&2; exit 2; }
+
+# Ends the running build session, if there is one, and returns once it is
+# gone. A session that ignores the request is killed after ten seconds.
+SESSION_PID=""
+end_session() {
+    local left=10
+    [ -n "$SESSION_PID" ] || return 0
+    kill "$SESSION_PID" 2>/dev/null || true
+    while [ "$left" -gt 0 ] && kill -0 "$SESSION_PID" 2>/dev/null; do
+        sleep 1 || true
+        left=$((left - 1))
+    done
+    kill -KILL "$SESSION_PID" 2>/dev/null || true
+    wait "$SESSION_PID" 2>/dev/null || true
+    SESSION_PID=""
+}
+
+# However the loop ends, no session outlives it: one left behind would keep
+# spending with nothing watching the ceiling. The lock goes last.
+clean_up() {
+    trap '' INT TERM HUP
+    end_session
+    rmdir "$LOCK" 2>/dev/null || true
+}
 
 # One loop at a time.
-LOCK="$STATE_DIR/lock"
+mkdir -p "$STATE_DIR"
 if ! mkdir "$LOCK" 2>/dev/null; then
     echo "Another build loop is running (or left $LOCK behind)." >&2
     exit 2
 fi
-trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+trap clean_up EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # The build commits to its own branch and never pushes.
-if [ -n "$(git status --porcelain)" ]; then
-    echo "The working tree has uncommitted changes. Commit or stash them first." >&2
-    exit 2
-fi
 if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
     git switch --quiet "$BRANCH"
 else
@@ -235,7 +286,8 @@ wait_for_reset() {
     wait_or_stop "$wait_s"
 }
 
-# A request was served from paid usage credits. Nothing may continue.
+# A request was served from paid usage credits. Nothing may continue: leaving
+# the script also ends a running session (see clean_up).
 stop_for_credits() {
     local where="$1"
     : >"$STOP_FILE"
@@ -287,20 +339,19 @@ run_round() {
     "$CLAUDE" -p "$(cat "$PROMPT_FILE")" --model "$MODEL" \
         --permission-mode auto --permission-prompts none \
         --output-format stream-json --verbose >"$out" 2>"$out.err" &
+    SESSION_PID=$!
     # Wall-clock time: each pass takes far longer than its 5 second sleep
     # on a loaded machine, so counting sleeps let a round overrun its limit.
-    local pid=$! started now waited=0 last_probe since_probe=0
+    local started now waited=0 last_probe since_probe=0
     started="$(date +%s)"
     last_probe="$started"
-    while kill -0 "$pid" 2>/dev/null; do
+    while kill -0 "$SESSION_PID" 2>/dev/null; do
         sleep 5
         now="$(date +%s)"
         waited=$((now - started))
         since_probe=$((now - last_probe))
 
         if [ "$(usage_field "$out" usingCredits)" = "true" ] || [ "$(usage_field "$out" creditText)" = "true" ]; then
-            kill "$pid" 2>/dev/null || true
-            wait "$pid" 2>/dev/null || true
             stop_for_credits "round $round"
         fi
         if at_or_above_ceiling "$(usage_field "$out" utilization)"; then
@@ -317,19 +368,16 @@ run_round() {
 
         if [ "$ROUND_END" = "ceiling" ]; then
             say "round $round: a usage window reached the ceiling, ending the session"
-            kill "$pid" 2>/dev/null || true
         elif [ -e "$STOP_FILE" ]; then
             ROUND_END="stop"
             say "round $round: STOP file found, ending the session"
-            kill "$pid" 2>/dev/null || true
         elif [ "$waited" -ge $((ROUND_MINUTES * 60)) ]; then
             ROUND_END="timeout"
             say "round $round: longer than $ROUND_MINUTES minutes, ending the session"
-            kill "$pid" 2>/dev/null || true
         fi
         [ "$ROUND_END" = "finished" ] || break
     done
-    wait "$pid" 2>/dev/null || true
+    end_session
 }
 
 set_aside_leftovers() {
@@ -358,7 +406,7 @@ say "build loop started on branch $BRANCH: $(scenario_count) scenarios, $(not_bu
 while :; do
     if [ -e "$STOP_FILE" ]; then
         say "stopped: STOP file present ($STOP_FILE)"
-        exit 0
+        exit 4
     fi
     if [ "$round" -ge "$MAX_ROUNDS" ]; then
         say "stopped: reached $MAX_ROUNDS rounds"
@@ -406,6 +454,9 @@ while :; do
         say "done: every check passes and no scenario is marked not built yet"
         exit 0
     fi
+
+    # A round the owner cut short is not a stall.
+    [ "$ROUND_END" != "stop" ] || continue
 
     if [ "$(git rev-parse HEAD)" = "$head_before" ] && [ "$left_after" -ge "$left_before" ]; then
         stalled=$((stalled + 1))

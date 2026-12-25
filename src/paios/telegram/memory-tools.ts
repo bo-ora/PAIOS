@@ -2,6 +2,7 @@ import type { ScopedMemory } from "../knowledge/chat-memory.js";
 import { Grant, type Person } from "../people/people.js";
 import type { AnswerSynthesisProvider } from "../synthesis/provider.js";
 import {
+  answerFromRecords,
   findRecords,
   handleConversation,
   leftOutNotice,
@@ -138,16 +139,16 @@ export async function summarize(
   return { text: formatSummaryReply(outcome, period) };
 }
 
-export async function converse(
+async function replyWith(
+  handle: typeof handleConversation,
   grant: AskGrant,
   chat: ChatContext,
   words: string,
 ): Promise<ProcessedReply> {
-  Grant.require(grant, "ask");
   const { memory, scope, synthesis, timeZone } = chat;
   const preferences = await chat.preferences(grant.person);
   return {
-    text: await handleConversation(
+    text: await handle(
       {
         memory,
         scope,
@@ -160,6 +161,15 @@ export async function converse(
       chat.store,
     ),
   };
+}
+
+export async function converse(
+  grant: AskGrant,
+  chat: ChatContext,
+  words: string,
+): Promise<ProcessedReply> {
+  Grant.require(grant, "ask");
+  return replyWith(handleConversation, grant, chat, words);
 }
 
 /**
@@ -177,7 +187,10 @@ export async function summarizeTopic(
     store.getMode(key) === "assist" &&
     !personalFactPattern.test(words) &&
     store.recentTurns(key).length > 0;
-  return !followsTalk && findRecords(chat, words).total === 0
+  if (followsTalk) {
+    return converse(grant, chat, words);
+  }
+  return findRecords(chat, words).total === 0
     ? { text: whatToSummarize }
-    : converse(grant, chat, words);
+    : replyWith(answerFromRecords, grant, chat, words);
 }

@@ -13,7 +13,10 @@ import {
 } from "../../src/paios/people/people.js";
 import { createReminderStore } from "../../src/paios/scheduler/reminders.js";
 import { ModelLimitError } from "../../src/paios/synthesis/model-error.js";
-import type { AnswerSynthesisProvider } from "../../src/paios/synthesis/provider.js";
+import type {
+  AnswerSynthesisProvider,
+  ConverseRequest,
+} from "../../src/paios/synthesis/provider.js";
 import type { ObjectSchema } from "../../src/paios/synthesis/schema.js";
 import {
   processMessage,
@@ -573,4 +576,66 @@ test("in assist mode a summary without a period is made from the conversation be
   );
   // What asks for stored facts is never answered from the conversation.
   assert.match(await say("summarize my plans"), /^Tell me what to summarize/);
+});
+
+test("in assist mode a topic that no conversation leads to is summarized from the records", async () => {
+  const { deps, say, synthesis } = bench(() => ({ request: "summarize" }));
+  deps.memory.save(ChatScope.of(family), {
+    messageId: "hotel",
+    text: "The hotel options are Aurora and Bristol",
+    sentAt: "2026-06-22T10:00:00.000Z",
+  });
+  await say("/assist");
+  const reply = await say("summarize our hotel options");
+  assert.match(reply, /^\[assist · grounded lookup\]\n600/);
+  assert.match(reply, /Sources:/);
+  assert.ok(
+    synthesis.requests.at(-1)?.records.some(({ text }) => text.includes("Aurora")),
+  );
+  assert.deepEqual(synthesis.converseCalls, []);
+  // It is a turn like any other, so what follows can refer to it.
+  assert.equal(await say("summarize what we talked about"), "[assist] open conversational reply");
+  const [{ context } = { context: [] }] = synthesis.converseCalls as ConverseRequest[];
+  assert.deepEqual(context.map(({ text }) => text), ["summarize our hotel options", reply]);
+});
+
+test("in assist mode a personal summary in Ukrainian is never made from the conversation", async () => {
+  const { deps, say, synthesis } = bench((text) => ({
+    request: text.startsWith("підсумуй") ? "summarize" : "ask",
+  }));
+  await say("/assist");
+  await say("where could we go in May?");
+  const before = synthesis.converseCalls.length;
+  assert.match(await say("підсумуй мої плани"), /^Tell me what to summarize/);
+  deps.memory.save(ChatScope.of(family), {
+    messageId: "plans", text: "Мої плани на травень: Львів", sentAt: "2026-06-22T10:00:00.000Z",
+  });
+  const reply = await say("підсумуй мої плани");
+  assert.match(reply, /^\[assist · grounded lookup\]\n600/);
+  assert.match(reply, /Sources:/);
+  assert.equal(synthesis.converseCalls.length, before);
+});
+
+test("in assist mode a topic summary takes nothing from another chat", async () => {
+  const { deps, say, synthesis } = bench(() => ({ request: "summarize" }));
+  deps.memory.save(ChatScope.of({ channel: "telegram", chatId: "-900" }), {
+    messageId: "other",
+    text: "The hotel options are Secret and Hidden",
+    sentAt: "2026-06-22T10:00:00.000Z",
+  });
+  await say("/assist");
+  assert.match(await say("summarize our hotel options"), /^Tell me what to summarize/);
+
+  deps.memory.save(ChatScope.of(family), {
+    messageId: "own",
+    text: "The hotel options are Aurora and Bristol",
+    sentAt: "2026-06-22T11:00:00.000Z",
+  });
+  const reply = await say("summarize our hotel options");
+  assert.match(reply, /grounded lookup/);
+  assert.doesNotMatch(reply, /Secret/);
+  const supplied = synthesis.requests.flatMap(({ records }) => records);
+  assert.ok(supplied.some(({ text }) => text.includes("Aurora")));
+  assert.ok(!supplied.some(({ text }) => text.includes("Secret")));
+  assert.deepEqual(synthesis.converseCalls, []);
 });

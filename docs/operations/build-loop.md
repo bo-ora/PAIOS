@@ -40,6 +40,14 @@ red.
 
 Progress means a new commit or fewer scenarios marked not built.
 
+The usage ceiling must be a number above 0 and at most 1, written with a
+point: `0.80`, not `80%`, `80`, or `0,80`. The loop refuses to start with any
+other value, because a ceiling it cannot compare would never stop a session.
+
+However the loop ends, by a guard, an error, Ctrl-C, or a closed terminal, it
+first ends the running session. A session that does not end within ten seconds
+is killed.
+
 ## Usage Limits and Credits
 
 Hard rule from the owner: the build spends the subscription's included usage
@@ -95,6 +103,12 @@ Check readiness without running anything:
 scripts/build-loop.sh --check
 ```
 
+It makes the same checks as a real run: tools and files, model, usage ceiling,
+sign-in, no other loop running, a clean working tree. It also looks for a STOP
+file. It prints "Ready to run." and exits with status 0 only when a run would
+start; otherwise it lists what to fix and exits with status 2. It starts no
+session and sends no model request.
+
 ## Run, Watch, Stop
 
 Start it in a terminal and keep the laptop awake and plugged in:
@@ -133,9 +147,17 @@ are in `.local/build-loop/`.
 - Exit status 0: every check passes and nothing is marked not built. Do the
   owner steps in the goal document, run the live checks the plan lists as
   owed, then review and merge the branch.
-- Exit status 1: a guard stopped it. Read the last lines of
+- Exit status 1: a guard stopped it: the hour limit, the round limit, rounds
+  without progress, or leftovers that could not be stashed. Read the last lines of
   `.local/build-loop/loop.log`, `docs/plans/telegram-assistant-build.md`, and
   `BLOCKED.md`. Starting the loop again continues from the plan.
+- Exit status 2: not ready. The message names what to fix. The loop also ends
+  this way when the subscription sign-in is lost between rounds.
+- Exit status 3: a request was served from paid usage credits. The session was
+  ended and a STOP file written. Check the account before removing the file.
+- Exit status 4: stopped by the STOP file. Remove it to run again.
+- Exit status 129, 130, or 143: the terminal was closed, Ctrl-C was pressed,
+  or the loop was terminated.
 
 Leftovers from interrupted rounds are kept in `git stash list`.
 

@@ -19,6 +19,7 @@ a model on your own machine. To run it, follow
 Phase 9, the family assistant, waits for its live checks.
 
 - [Roadmap and current phase](docs/ROADMAP.md)
+- [Interactive roadmap](docs/roadmap.html): open it in a browser
 - [Technical debt register](docs/TECH_DEBT.md)
 - [Initial vision and requirements](docs/requirements/INITIAL.md)
 - [Approved Phase 0 requirements](docs/requirements/phase-0-development-operating-system.md)

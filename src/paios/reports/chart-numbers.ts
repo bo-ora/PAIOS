@@ -24,12 +24,19 @@ const dateOrTime = /\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}(?::\d{2})?/gu;
 const million = /^\s?(?:mln|million|млн|мільйон|миллион)/iu;
 const thousand = /^\s?(?:(?:k|к)(?!\p{L})|thousand|тис(?!\p{L})|тисяч|тыс(?!\p{L})|тысяч)/iu;
 
+/** The first group of digits of a grouped number; "0,750" is a decimal. */
+const firstGroup = "[1-9]\\d{0,2}";
+const grouping = new RegExp(
+  `^${firstGroup}(?:([.,])\\d{3}(?:\\1\\d{3})*)(?:(?!\\1)[.,]\\d+)?$`,
+);
+const beforeSpace = new RegExp(`^${firstGroup}$`);
+
 /** What digits with points and commas, but without spaces, can stand for. */
 function plainValues(written: string): number[] {
   if (/^\d+$/.test(written)) {
     return [Number(written)];
   }
-  const grouped = /^\d{1,3}(?:([.,])\d{3}(?:\1\d{3})*)(?:(?!\1)[.,]\d+)?$/.exec(written);
+  const grouped = grouping.exec(written);
   const values: number[] = [];
   if (grouped !== null) {
     const whole = written.replaceAll(grouped[1] ?? "", "");
@@ -48,7 +55,7 @@ function joinedValues(pieces: readonly string[]): number[] {
     return plainValues(first);
   }
   const isGrouped =
-    /^\d{1,3}$/.test(first) &&
+    beforeSpace.test(first) &&
     rest.every((piece, index) =>
       index === rest.length - 1
         ? /^\d{3}(?:[.,]\d+)?$/.test(piece)

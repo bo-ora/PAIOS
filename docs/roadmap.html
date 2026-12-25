@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PAIOS roadmap</title>
+<!--
+  To update: edit only the roadmap-data block below, together with docs/ROADMAP.md.
+  Phase numbers, statuses and dependsOn must match the phase table and the Mermaid
+  graph there; `python3 scripts/validate_repository.py .` fails if they do not.
+  A "left" item is a string, or {"text": "...", "owner": true} if it waits for the owner.
+  Layout, arrows, progress and the parallel columns are computed from the data.
+-->
+<script type="application/json" id="roadmap-data">
+{
+  "goal": "A persistent digital executive for software, health, knowledge, research and daily decisions, fully under my ownership",
+  "currentPhase": "P9",
+  "phases": [
+    {
+      "id": "P0", "number": 0, "title": "Development Operating System", "status": "completed",
+      "value": "Develop PAIOS consistently and resume after time away",
+      "dependsOn": [],
+      "needs": "Nothing",
+      "built": ["Shared operating model for AI sessions", "Requirement, decision, plan and audit records", "Repository validation and CI", "paios status command", "Roadmap and debt tracking"],
+      "left": [],
+      "done": ["Status command passes every check", "One delivery cycle audited"],
+      "links": [
+        {"label": "Requirement", "href": "requirements/phase-0-development-operating-system.md"},
+        {"label": "Plan", "href": "plans/2026-06-21-codex-operating-model.md"},
+        {"label": "Review", "href": "reviews/2026-06-22-phase-0-completion.md"}
+      ]
+    },
+    {
+      "id": "P1", "number": 1, "title": "Local Knowledge Loop", "status": "completed",
+      "value": "Capture knowledge locally and find it later with sources",
+      "dependsOn": ["P0"],
+      "needs": "Phase 0",
+      "built": ["Command line and inbox capture", "Text and document import", "Audio transcription", "Durable local storage", "Full-text search with sources"],
+      "left": [],
+      "done": ["Note, document and audio captured, searched and retrieved offline with sources"],
+      "links": [
+        {"label": "Requirement", "href": "requirements/phase-1-local-knowledge-loop.md"},
+        {"label": "Plan", "href": "plans/2026-06-22-phase-1-local-knowledge-loop.md"},
+        {"label": "Review", "href": "reviews/2026-06-23-phase-1-acceptance.md"}
+      ]
+    },
+    {
+      "id": "P2", "number": 2, "title": "Telegram Daily Assistant", "status": "completed",
+      "value": "Use PAIOS in daily life from Telegram",
+      "dependsOn": ["P1"],
+      "needs": "Phase 1",
+      "built": ["Telegram workspaces", "Text, voice and document capture", "Knowledge search", "Answers with sources", "Safe command and approval limits"],
+      "left": [],
+      "done": ["Telegram captures supported inputs", "Answers trace to sources", "No silent data loss"],
+      "links": [
+        {"label": "Requirement", "href": "requirements/phase-2-telegram-daily-assistant.md"},
+        {"label": "Plan", "href": "plans/2026-06-23-phase-2-telegram-daily-assistant.md"}
+      ]
+    },
+    {
+      "id": "P3", "number": 3, "title": "Conversational Recall", "status": "completed",
+      "value": "Hold a real conversation with the assistant, local and free",
+      "dependsOn": ["P2"],
+      "needs": "Phases 1 and 2",
+      "built": ["Recall by date and type", "View and summarize whole records", "Multi-turn dialogue", "Grounded and assist modes", "Ukrainian and English voice"],
+      "left": [],
+      "done": ["Recall works without a model", "Grounded mode keeps its guarantee", "Both languages transcribed", "No personal data leaves the machine"],
+      "links": [
+        {"label": "Requirement", "href": "requirements/phase-3-conversational-recall.md"},
+        {"label": "Plan", "href": "plans/2026-06-24-phase-3-conversational-recall.md"},
+        {"label": "Review", "href": "reviews/2026-06-24-phase-3-roadmap-vision-review.md"}
+      ]
+    },
+    {
+      "id": "P4", "number": 4, "title": "Health Journal", "status": "approved",
+      "value": "Garmin health data in PAIOS, traceable and queryable",
+      "dependsOn": ["P3"],
+      "needs": "Phases 1 and 3, and a real Garmin export",
+      "built": [],
+      "left": [
+        {"text": "Provide a real Garmin Connect export", "owner": true},
+        "Garmin export import",
+        "Health data parsing",
+        "Typed health schema with sources",
+        "Trend queries without a model",
+        "Access for recall and an AI agent"
+      ],
+      "done": ["Real export imported without loss", "One wellness metric and one activity traceable", "Correct trend over a date range", "Repeat import adds no duplicates", "No health data leaves the machine"],
+      "links": [
+        {"label": "Requirement", "href": "requirements/phase-4-health-journal.md"},
+        {"label": "Research", "href": "research/2026-06-24-garmin-vivoactive-6-data-access.md"}
+      ]
+    },
+    {
+      "id": "P5", "number": 5, "title": "Wearable Health Intelligence", "status": "provisional",
+      "value": "Automatic sync and health insights",
+      "dependsOn": ["P4"],
+      "needs": "Phase 4",
+      "built": [],
+      "left": [
+        {"text": "Approve requirements", "owner": true},
+        "Automatic sync",
+        "Anomalies and correlations",
+        "Daily insights from a local model",
+        "Health safety limits"
+      ],
+      "done": ["One automatic sync runs reliably", "Insights are labelled and traceable", "No silent data loss"],
+      "links": []
+    },
+    {
+      "id": "P6", "number": 6, "title": "Durable Personal Automation", "status": "provisional",
+      "value": "Long workflows that survive interruptions",
+      "dependsOn": ["P5"],
+      "needs": "Phase 0, informed by real workflows of phases 1 to 5",
+      "built": [],
+      "left": [
+        {"text": "Approve requirements", "owner": true},
+        "Scheduling and approval gates",
+        "Checkpoints, retries and resume",
+        "Execution history",
+        "Cancellation and failure recovery"
+      ],
+      "done": ["A multi-step workflow survives a restart", "Approved state and history are kept"],
+      "links": []
+    },
+    {
+      "id": "P7", "number": 7, "title": "Semantic Memory", "status": "provisional",
+      "value": "Find related knowledge that keyword search misses",
+      "dependsOn": ["P6"],
+      "needs": "Phase 1, with documented search failures",
+      "built": [],
+      "left": [
+        {"text": "Approve requirements", "owner": true},
+        "Embeddings and semantic retrieval",
+        "Links between people, things and topics",
+        "Rebuildable indexes",
+        "Retrieval evaluation"
+      ],
+      "done": ["Beats keyword search on an approved set", "Source records stay authoritative", "Indexes can be rebuilt"],
+      "links": []
+    },
+    {
+      "id": "P8", "number": 8, "title": "Personal Operations", "status": "provisional",
+      "value": "A broader personal executive assistant",
+      "dependsOn": ["P7"],
+      "needs": "Validated needs from earlier phases",
+      "built": [],
+      "left": [
+        {"text": "Approve requirements", "owner": true},
+        "Personal CRM",
+        "Projects and recurring workflows",
+        "Dashboards and mobile interfaces",
+        "Planning across domains"
+      ],
+      "done": ["One broader workflow delivers repeatable value", "Privacy, portability and replaceability hold"],
+      "links": []
+    },
+    {
+      "id": "P9", "number": 9, "title": "Telegram Family Assistant", "status": "in-progress",
+      "value": "One private assistant in the family's topic chats",
+      "dependsOn": ["P3"],
+      "needs": "Phases 2 and 3",
+      "built": ["Silent group observer", "Memory sealed per chat", "People, permissions, profiles", "Telegram history import", "Web search, calendar, reminders", "Scheduler and morning brief", "Compact rich reports", "Local or subscription model", "One-command start and guides"],
+      "left": [
+        "Nine review findings, being fixed now",
+        "Pull request and CI, not yet run",
+        {"text": "Live test: Telegram", "owner": true},
+        {"text": "Live test: calendar and email", "owner": true},
+        {"text": "Live test: real model", "owner": true}
+      ],
+      "done": ["Every scenario passes, none open", "All checks green", "Owner's live checks pass"],
+      "meters": [
+        {"label": "Scenarios passing", "built": 77, "total": 77},
+        {"label": "Live checks passed", "built": 0, "total": 60}
+      ],
+      "features": [
+        {"title": "Silent observer", "built": 6, "total": 6},
+        {"title": "Per-chat memory", "built": 6, "total": 6},
+        {"title": "Answers with sources", "built": 4, "total": 4},
+        {"title": "History import", "built": 6, "total": 6},
+        {"title": "People and permissions", "built": 7, "total": 7},
+        {"title": "Profiles", "built": 8, "total": 8},
+        {"title": "Actions", "built": 7, "total": 7},
+        {"title": "Morning brief", "built": 7, "total": 7},
+        {"title": "Rich reports", "built": 7, "total": 7},
+        {"title": "Replaceable model", "built": 9, "total": 9},
+        {"title": "Operations", "built": 10, "total": 10}
+      ],
+      "links": [
+        {"label": "Requirement", "href": "requirements/telegram-assistant-goal.md"},
+        {"label": "Plan and live checks", "href": "plans/telegram-assistant-build.md"},
+        {"label": "Open findings", "href": "plans/2026-12-25-review-leftovers-and-roadmap-plan.md"}
+      ]
+    }
+  ]
+}
+</script>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f8; --surface: #ffffff; --ink: #1b1d20; --muted: #565c64;
+  --line: #cfd3d9; --track: #dfe2e7; --band: #e3e8f1; --edge: #737a84; --accent: #1d4fa8;
+  --green: #17693a; --green-bg: #dff1e6; --blue: #1d4fa8; --blue-bg: #e1eafb;
+  --amber: #7a4b00; --amber-bg: #faecd0; --grey: #525860; --grey-bg: #e9ebee;
+  --violet: #5d3b99; --violet-bg: #ede6f8; --red: #9c1f1f; --red-bg: #fae3e1;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171a; --surface: #1f2226; --ink: #eceef0; --muted: #a9b0b9;
+    --line: #3d434b; --track: #383d45; --band: #262d39; --edge: #7f8792; --accent: #8db4ff;
+    --green: #82d6a3; --green-bg: #1b3a28; --blue: #a3c2ff; --blue-bg: #1f3155;
+    --amber: #f0c473; --amber-bg: #41310f; --grey: #bcc2ca; --grey-bg: #30353c;
+    --violet: #ccb3f7; --violet-bg: #382b51; --red: #f5a8a2; --red-bg: #4a2220;
+  }
+}
+[data-status] { --tone: var(--grey); --tone-bg: var(--grey-bg); }
+[data-status="completed"] { --tone: var(--green); --tone-bg: var(--green-bg); }
+[data-status="in-progress"] { --tone: var(--blue); --tone-bg: var(--blue-bg); }
+[data-status="approved"] { --tone: var(--amber); --tone-bg: var(--amber-bg); }
+[data-status="proposed"], [data-status="refining"] { --tone: var(--violet); --tone-bg: var(--violet-bg); }
+[data-status="blocked"] { --tone: var(--red); --tone-bg: var(--red-bg); }
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main, header { max-width: 1440px; margin: 0 auto; padding: 0 24px; }
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.muted { color: var(--muted); }
+
+header { padding-top: 14px; }
+h1 { font-size: 17px; line-height: 1.3; font-weight: 650; text-wrap: balance; }
+h1 span { color: var(--muted); font-weight: 400; }
+.position { display: grid; grid-template-columns: auto minmax(220px, 1fr) minmax(200px, .8fr); gap: 8px 28px; align-items: end; margin-top: 10px; }
+.position p { margin-bottom: 4px; }
+.here { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.segments { display: flex; gap: 2px; }
+.segments span { flex: 1; height: 18px; font-size: 11px; line-height: 18px; text-align: center; font-weight: 600; background: var(--tone-bg); color: var(--tone); border-radius: 2px; }
+.segments [data-status="completed"] { background: var(--tone); color: var(--surface); }
+.meters { display: flex; gap: 20px; }
+.meters > div { flex: 1; }
+.meters p { white-space: nowrap; }
+
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 9px; background: var(--tone-bg); color: var(--tone); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; border: 1.5px solid currentColor; }
+[data-status="completed"] > .chip::before, .chip[data-status="completed"]::before,
+[data-status="in-progress"] > .chip::before, .chip[data-status="in-progress"]::before { background: currentColor; }
+.bar { display: block; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--tone, var(--accent)); }
+.meters .bar { height: 8px; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 14px; color: var(--muted); font-size: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 18px; height: 12px; border-radius: 3px; }
+.legend .k-band { background: var(--band); border: 1px solid var(--line); }
+.legend .k-wait { border: 1px dashed var(--edge); }
+.legend .bar { width: 24px; height: 4px; }
+.legend .bar b { display: block; width: 60%; height: 100%; background: var(--muted); }
+.legend svg { width: 22px; height: 10px; }
+
+.graph { position: relative; display: grid; padding: 14px 10px 16px; margin: 0 -10px; }
+.graph > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.edge { fill: none; stroke: var(--edge); stroke-width: 1.5; }
+.edge.on { stroke: var(--accent); stroke-width: 2.5; }
+.arrow { fill: var(--edge); }
+.arrow.on { fill: var(--accent); }
+.band { background: var(--band); border-radius: 8px; margin: -9px; }
+.tile { position: relative; min-width: 0; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 9px; }
+.tile.waits { border-style: dashed; border-color: var(--edge); }
+.tile:hover { border-color: var(--accent); }
+.tile[aria-pressed="true"] { border: 1px solid var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.tile .number { font-size: 16px; font-weight: 700; line-height: 1.1; color: var(--tone); }
+.tile .title { font-weight: 600; line-height: 1.25; overflow-wrap: break-word; }
+.pin { position: absolute; right: 6px; top: -10px; padding: 1px 6px; border-radius: 8px; background: var(--accent); color: var(--surface); font-size: 10.5px; line-height: 15px; font-weight: 650; white-space: nowrap; }
+
+.wide { grid-auto-columns: minmax(0, 1fr); column-gap: 24px; row-gap: 22px; }
+.wide .tile { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-height: 118px; }
+.wide .title { flex: 1; font-size: 12.5px; }
+.wide .bar { align-self: stretch; }
+
+.tall { column-gap: 20px; row-gap: 20px; }
+.tall .tile { display: grid; grid-template-columns: auto 1fr; gap: 5px 9px; align-items: center; align-content: space-between; }
+.tall .chip { justify-self: start; grid-column: 1 / -1; }
+.tall .bar { grid-column: 1 / -1; }
+.tall .solo { grid-column: 1 / -1; grid-template-columns: auto 1fr auto; }
+.tall .solo .chip { grid-column: auto; }
+.tall .pin { top: auto; bottom: -14px; }
+
+.detail { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px 16px; margin-bottom: 20px; }
+.detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 16px 28px; }
+.detail h2 { font-size: 16px; line-height: 1.25; margin: 6px 0; }
+.detail h3 { font-size: 12.5px; font-weight: 650; margin-bottom: 5px; }
+.detail h3 span { color: var(--muted); font-weight: 400; }
+.detail h3:not(:first-child) { margin-top: 12px; }
+.detail li { position: relative; padding-left: 19px; margin-bottom: 2px; }
+.detail li::before { content: ""; position: absolute; left: 1px; top: 4px; width: 10px; height: 10px; border: 1.5px solid var(--muted); border-radius: 50%; }
+.built li::before { left: 3px; top: 2px; width: 5px; height: 10px; border: solid var(--green); border-width: 0 2px 2px 0; border-radius: 0; transform: rotate(40deg); }
+.criteria li::before { border-radius: 2px; }
+.criteria.met li::before { background: var(--green); border-color: var(--green); }
+.owner { display: inline-block; padding: 0 6px; border-radius: 8px; background: var(--amber-bg); color: var(--amber); font-size: 11px; font-weight: 600; }
+.flow { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin-top: 10px; align-items: baseline; }
+.flow button { margin-right: 4px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: none; }
+.flow button:hover { border-color: var(--accent); }
+.links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; }
+a { color: var(--accent); }
+.feature { display: grid; grid-template-columns: 1fr 88px 32px; gap: 6px; align-items: center; line-height: 1.45; }
+.feature .units { display: flex; gap: 2px; }
+.units i { width: 7px; height: 8px; border-radius: 1px; background: var(--track); }
+.units i.on { background: var(--green); }
+.feature .count { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+@media (max-width: 1179px) {
+  main { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(0, 1.1fr); gap: 0 28px; align-items: start; }
+  .legend { grid-column: 1 / -1; }
+  .detail { margin-top: 14px; }
+  .position { grid-template-columns: auto 1fr; }
+  .position > :last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 699px) {
+  main { display: block; }
+  main, header { padding-left: 16px; padding-right: 16px; }
+  .position { grid-template-columns: minmax(0, 1fr); }
+  .meters { gap: 12px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>End goal:</span> <span id="goal" style="color:inherit;font-weight:inherit"></span></h1>
+  <div class="position">
+    <div><p class="muted">You are here</p><div class="here" id="here"></div></div>
+    <div><p id="overall"></p><div class="segments" id="segments" role="img"></div></div>
+    <div class="meters" id="meters"></div>
+  </div>
+</header>
+<main>
+  <div class="legend">
+    <span><i class="k-band"></i>Side by side: can run in parallel</span>
+    <span><svg viewBox="0 0 22 10" aria-hidden="true"><path class="edge" d="M0 5H15"/><path class="arrow" d="M14 1l8 4-8 4z"/></svg>Must come first</span>
+    <span><i class="k-wait"></i>Waits for an earlier phase</span>
+    <span><span class="bar"><b></b></span>Built share of listed work</span>
+  </div>
+  <div class="graph" id="graph" role="group" aria-label="Phases by dependency"></div>
+  <section class="detail" id="detail" aria-labelledby="detail-title"></section>
+</main>
+<noscript><p style="padding:24px">This page needs JavaScript. The same roadmap is in ROADMAP.md.</p></noscript>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("roadmap-data").textContent);
+const phases = data.phases;
+const byId = new Map(phases.map((phase) => [phase.id, phase]));
+const graph = document.getElementById("graph");
+const wideScreen = matchMedia("(min-width: 1180px)");
+const tiles = new Map();
+let selected = data.currentPhase;
+
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children);
+  return node;
+}
+function svg(tag, attributes) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
+function chip(status) {
+  const node = el("span", "chip", status.replaceAll("-", " "));
+  node.dataset.status = status;
+  return node;
+}
+function bar(share) {
+  const fill = el("i");
+  fill.style.width = `${Math.round(share * 100)}%`;
+  return el("span", "bar", fill);
+}
+
+const isDone = (phase) => phase.status === "completed";
+const waits = (phase) => phase.dependsOn.some((id) => !isDone(byId.get(id)));
+const unlocks = (phase) => phases.filter((other) => other.dependsOn.includes(phase.id));
+function builtShare(phase) {
+  if (isDone(phase)) return 1;
+  const total = phase.built.length + phase.left.length;
+  return total ? phase.built.length / total : 0;
+}
+// Longest path from a phase without dependencies; decides the column.
+function depth(phase, path = []) {
+  if (path.includes(phase.id)) throw new Error(`Circular dependency at ${phase.id}`);
+  return Math.max(-1, ...phase.dependsOn.map((id) => depth(byId.get(id), [...path, phase.id]))) + 1;
+}
+function chainLength(phase) {
+  return 1 + Math.max(0, ...unlocks(phase).map(chainLength));
+}
+
+function columns() {
+  const result = [];
+  for (const phase of phases) (result[depth(phase)] ??= []).push(phase);
+  // The longest chain stays on the first line, so its arrows run straight.
+  for (const column of result) column.sort((a, b) => chainLength(b) - chainLength(a) || a.number - b.number);
+  return result;
+}
+
+function renderHeader() {
+  const current = byId.get(data.currentPhase);
+  const done = phases.filter(isDone).length;
+  document.getElementById("goal").textContent = data.goal;
+  document.getElementById("here").append(`Phase ${current.number}: ${current.title}`, chip(current.status));
+  document.getElementById("overall").append(
+    `${done} of ${phases.length} phases completed`,
+    el("span", "muted", `, ${phases.length - done} left, no dates set`));
+  const segments = document.getElementById("segments");
+  segments.setAttribute("aria-label", phases.map((p) => `Phase ${p.number} ${p.status}`).join(", "));
+  for (const phase of [...phases].sort((a, b) => isDone(b) - isDone(a) || a.number - b.number)) {
+    const segment = el("span", "", String(phase.number));
+    segment.dataset.status = phase.status;
+    segment.title = `Phase ${phase.number}: ${phase.title}, ${phase.status.replaceAll("-", " ")}`;
+    segments.append(segment);
+  }
+  for (const meter of current.meters ?? []) {
+    document.getElementById("meters").append(el("div", "",
+      el("p", "", `${meter.label} `, el("strong", "", `${meter.built}/${meter.total}`)),
+      bar(meter.built / meter.total)));
+  }
+}
+
+function renderTiles() {
+  for (const phase of phases) {
+    const share = builtShare(phase);
+    const status = phase.status.replaceAll("-", " ");
+    const tile = el("button", "tile",
+      el("span", "number", String(phase.number)), el("span", "title", phase.title), chip(phase.status), bar(share));
+    tile.type = "button";
+    tile.dataset.status = phase.status;
+    tile.classList.toggle("waits", !isDone(phase) && waits(phase));
+    const here = phase.id === data.currentPhase;
+    if (here) tile.append(el("span", "pin", "You are here"));
+    tile.setAttribute("aria-label",
+      `Phase ${phase.number}: ${phase.title}, ${status}, ${Math.round(share * 100)}% built${here ? ", you are here" : ""}`);
+    tile.addEventListener("click", () => select(phase.id));
+    tiles.set(phase.id, tile);
+  }
+}
+
+function placeTiles() {
+  const wide = wideScreen.matches;
+  const placed = columns();
+  const lanes = Math.max(...placed.map((column) => column.length));
+  const focused = document.activeElement;
+  graph.className = `graph ${wide ? "wide" : "tall"}`;
+  graph.style.gridTemplateColumns = wide ? `repeat(${placed.length}, minmax(0, 1fr))` : `repeat(${lanes}, minmax(0, 1fr))`;
+  graph.replaceChildren();
+  placed.forEach((column, index) => {
+    if (column.length < 2) return;
+    const band = el("div", "band");
+    band.style.gridArea = wide
+      ? `1 / ${index + 1} / span ${column.length} / span 1`
+      : `${index + 1} / 1 / span 1 / span ${column.length}`;
+    graph.append(band);
+  });
+  graph.append(svg("svg", { "aria-hidden": "true" }));
+  placed.forEach((column, index) => column.forEach((phase, lane) => {
+    const tile = tiles.get(phase.id);
+    const solo = !wide && column.length === 1;
+    tile.classList.toggle("solo", solo);
+    tile.style.gridRow = String(wide ? lane + 1 : index + 1);
+    tile.style.gridColumn = solo ? "1 / -1" : String(wide ? index + 1 : lane + 1);
+    graph.append(tile);
+  }));
+  if (graph.contains(focused)) focused.focus();
+  drawEdges();
+}
+
+function drawEdges() {
+  const wide = graph.classList.contains("wide");
+  const canvas = graph.querySelector("svg");
+  canvas.replaceChildren();
+  const edges = phases.flatMap((phase) => phase.dependsOn.map((id) => [id, phase.id]));
+  const touches = (edge) => edge.includes(selected);
+  // Highlighted arrows last, so they lie on top.
+  edges.sort((a, b) => touches(a) - touches(b));
+  for (const edge of edges) {
+    const [from, to] = edge.map((id) => tiles.get(id));
+    const on = touches(edge) ? " on" : "";
+    let line, head;
+    if (wide) {
+      const x1 = from.offsetLeft + from.offsetWidth, y1 = from.offsetTop + from.offsetHeight / 2;
+      const x2 = to.offsetLeft - 2, y2 = to.offsetTop + to.offsetHeight / 2, mid = (x1 + x2 - 7) / 2;
+      line = `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2 - 7} ${y2}`;
+      head = `M${x2 - 8} ${y2 - 4}L${x2} ${y2}L${x2 - 8} ${y2 + 4}z`;
+    } else {
+      const x1 = from.offsetLeft + from.offsetWidth / 2, y1 = from.offsetTop + from.offsetHeight;
+      const x2 = to.offsetLeft + to.offsetWidth / 2, y2 = to.offsetTop - 2, mid = (y1 + y2 - 7) / 2;
+      line = `M${x1} ${y1}C${x1} ${mid} ${x2} ${mid} ${x2} ${y2 - 7}`;
+      head = `M${x2 - 4} ${y2 - 8}L${x2} ${y2}L${x2 + 4} ${y2 - 8}z`;
+    }
+    canvas.append(svg("path", { class: `edge${on}`, d: line }), svg("path", { class: `arrow${on}`, d: head }));
+  }
+}
+
+function list(className, items) {
+  return el("ul", className, ...items.map((item) => typeof item === "string"
+    ? el("li", "", item)
+    : el("li", "", item.text, " ", ...(item.owner ? [el("span", "owner", "needs you")] : []))));
+}
+function heading(text, count) {
+  return el("h3", "", text, ...(count === undefined ? [] : [el("span", "", ` ${count}`)]));
+}
+function phaseButtons(items) {
+  if (!items.length) return el("span", "muted", "None");
+  return el("span", "", ...items.map((phase) => {
+    const button = el("button", "", String(phase.number));
+    button.type = "button";
+    button.title = phase.title;
+    button.setAttribute("aria-label", `Show phase ${phase.number}: ${phase.title}`);
+    button.addEventListener("click", () => { select(phase.id); tiles.get(phase.id).focus(); });
+    return button;
+  }));
+}
+
+function renderDetail(phase) {
+  const title = el("h2", "", `Phase ${phase.number}: ${phase.title}`);
+  title.id = "detail-title";
+  const links = phase.links.map((link) => {
+    const anchor = el("a", "", link.label);
+    anchor.href = link.href;
+    return anchor;
+  });
+  const parts = [
+    el("div", "", chip(phase.status), title, el("p", "", phase.value),
+      el("div", "flow",
+        el("span", "muted", "After"), phaseButtons(phase.dependsOn.map((id) => byId.get(id))),
+        el("span", "muted", "Unlocks"), phaseButtons(unlocks(phase)),
+        el("span", "muted", "Needs"), el("span", "", phase.needs)),
+      links.length ? el("div", "links", ...links) : el("p", "links muted", "No requirement or plan yet")),
+    el("div", "", heading("Built", phase.built.length),
+      phase.built.length ? list("built", phase.built) : el("p", "muted", "Nothing yet")),
+    el("div", "", heading("Left", phase.left.length),
+      phase.left.length ? list("left", phase.left) : el("p", "muted", "Nothing"),
+      heading("Done when"), list(`criteria${isDone(phase) ? " met" : ""}`, phase.done)),
+  ];
+  if (phase.features) {
+    parts.push(el("div", "", heading("Scenarios per feature"), ...phase.features.map((feature) => {
+      const units = el("span", "units");
+      for (let i = 0; i < feature.total; i += 1) units.append(el("i", i < feature.built ? "on" : ""));
+      return el("div", "feature", el("span", "", feature.title), units,
+        el("span", "count", `${feature.built}/${feature.total}`));
+    })));
+  }
+  document.getElementById("detail").replaceChildren(el("div", "detail-grid", ...parts));
+}
+
+function select(id) {
+  selected = id;
+  for (const [tileId, tile] of tiles) tile.setAttribute("aria-pressed", String(tileId === id));
+  renderDetail(byId.get(id));
+  drawEdges();
+}
+
+renderHeader();
+renderTiles();
+placeTiles();
+select(selected);
+wideScreen.addEventListener("change", placeTiles);
+new ResizeObserver(drawEdges).observe(graph);
+</script>
+</body>
+</html>

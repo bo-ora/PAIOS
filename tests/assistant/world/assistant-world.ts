@@ -173,6 +173,8 @@ type ModelUse = 'reading' | 'writing';
 /** What the code did during one When. */
 export interface Happened {
     stored: StoredRow[];
+    /** The words of the last voice message; empty when nobody has spoken. */
+    spoken: string;
     /** Every row of the store, to look up what a reply points at. */
     rows: StoredRow[];
     activatedChats: number;
@@ -278,11 +280,24 @@ const storedNouns: Record<string, string> = {
     statement: 'the message',
 };
 
-/** Which kind of thing was stored, and in whose memory. */
-export const storing: Observation = ({ stored, activatedChats }) =>
+/**
+ * Which kind of thing was stored, and in whose memory. A voice message counts
+ * as stored only with the words that were spoken.
+ */
+export const storing = ({
+    stored,
+    activatedChats,
+    spoken,
+}: Pick<Happened, 'stored' | 'activatedChats' | 'spoken'>): string[] =>
     stored.length === 0 && activatedChats === 0
         ? ['nothing is stored']
         : stored.map((row) => {
+              if (row.sourceType === 'audio') {
+                  assert.ok(
+                      row.text === spoken,
+                      `the voice message is stored as "${row.text}", but "${spoken}" was said`,
+                  );
+              }
               const noun = storedNouns[row.sourceType === 'audio' ? 'audio' : (row.role ?? '')];
               return row.chatId === null
                   ? 'a record is stored outside every chat'
@@ -1633,6 +1648,7 @@ export class AssistantWorld {
                 keptMemory: [...before.rows].every(([id, row]) => now.get(id) === row),
                 keptSource: sourceDigest() === before.source,
                 stored: rows.filter((row) => !before.rows.has(row.id)),
+                spoken: this.#transcript,
                 rows,
                 activatedChats: this.#activeChats() - before.chats,
                 sent: this.#telegram.sent.slice(before.sent),

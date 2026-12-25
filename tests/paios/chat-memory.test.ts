@@ -3,14 +3,12 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, test } from "node:test";
 
@@ -49,6 +47,7 @@ import {
   inlineTranscription,
   wavBytes,
 } from "./telegram-fakes.js";
+import { unscopedReadImports } from "./unscoped-read-imports.js";
 
 const temporaryRoots: string[] = [];
 
@@ -481,33 +480,81 @@ test("nothing said in one chat reaches a reply or a model through a request in a
   assert.deepEqual(await revealing(other), requests);
 });
 
-function sourceFiles(folder: string): string[] {
-  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(folder, entry.name);
-    return entry.isDirectory()
-      ? sourceFiles(path)
-      : path.endsWith(".ts")
-        ? [path]
-        : [];
+test("no module outside knowledge/ and cli.ts imports searchRecords, listRecords or getRecord", () => {
+  assert.deepEqual(unscopedReadImports(join(process.cwd(), "src", "paios")), []);
+});
+
+/** What the import check reports for a small source tree with these files. */
+function importsFoundIn(files: Record<string, string>): string[] {
+  const root = temporaryRoot();
+  const tree = {
+    "knowledge/records.ts": [
+      "export function searchRecords(): void {}",
+      "export function listRecords(): void {}",
+      "export function getRecord(): void {}",
+      "export function addNote(): void {}",
+    ].join("\n"),
+    ...files,
+  };
+  for (const [path, source] of Object.entries(tree)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), source);
+  }
+  return unscopedReadImports(root);
+}
+
+const readsInDisguise: [form: string, source: string, found: string][] = [
+  ["a named import", 'import { listRecords } from "../knowledge/records.js";', "listRecords"],
+  ["an aliased import", 'import { getRecord as g } from "../knowledge/records.js";\ng();', "getRecord"],
+  ["a namespace import", 'import * as r from "../knowledge/records.js";\nr.getRecord();', "getRecord"],
+  ["a namespace read by key", 'import * as r from "../knowledge/records.js";\nr["getRecord"]();', "getRecord"],
+  ["a namespace taken apart", 'import * as r from "../knowledge/records.js";\nconst { searchRecords: s } = r;\ns();', "searchRecords"],
+  ["a re-export", 'export { getRecord } from "../knowledge/records.js";', "getRecord"],
+  ["a re-export of everything", 'export * from "../knowledge/records.js";', "export *"],
+  ["a re-export of everything under one name", 'export * as r from "../knowledge/records.js";', "export *"],
+  ["a dynamic import", 'export const r = import("../knowledge/records.js");', "import()"],
+  ["an import through a knowledge module", 'import { getRecord } from "../knowledge/barrel.js";\ngetRecord();', "getRecord"],
+  ["an import of a name a knowledge module gave it", 'import { find } from "../knowledge/barrel.js";\nfind();', "searchRecords"],
+  ["a dynamic import through a knowledge module", 'export const r = import("../knowledge/barrel.js");', "import()"],
+];
+
+for (const [form, source, found] of readsInDisguise) {
+  test(`the import check reports ${form}`, () => {
+    assert.deepEqual(
+      importsFoundIn({
+        "knowledge/barrel.ts":
+          'export * from "./records.js";\nexport { searchRecords as find } from "./records.js";',
+        "telegram/reader.ts": source,
+      }),
+      [`telegram/reader.ts: ${found}`],
+    );
   });
 }
 
-test("only the knowledge modules and the terminal use unscoped reads", () => {
-  const root = join(process.cwd(), "src", "paios");
-  const offenders = sourceFiles(root)
-    .filter((path) => {
-      const name = relative(root, path);
-      return name !== "cli.ts" && !name.startsWith(`knowledge${sep}`);
-    })
-    .filter((path) => {
-      const source = readFileSync(path, "utf8");
-      return (
-        /\b(searchRecords|listRecords|getRecord)\b/.test(source) ||
-        /\*\s*(as\s+\w+\s+)?from\s+["'][^"']*knowledge\/records/.test(source) ||
-        /import\(\s*["'][^"']*knowledge\/records/.test(source)
-      );
-    });
-  assert.deepEqual(offenders, []);
+test("the import check leaves alone what imports no unscoped read", () => {
+  assert.deepEqual(
+    importsFoundIn({
+      "cli.ts": 'import { getRecord } from "./knowledge/records.js";\ngetRecord();',
+      "knowledge/inbox.ts": 'import { getRecord } from "./records.js";\ngetRecord();',
+      "knowledge/notes.ts": 'export { addNote } from "./records.js";',
+      "telegram/local.ts": "export function getRecord(): void {}\ngetRecord();",
+      "telegram/neighbour.ts": 'import { getRecord } from "./local.js";\ngetRecord();',
+      "telegram/mention.ts":
+        '// import { getRecord } from "../knowledge/records.js"\nexport const words = "searchRecords";',
+      "telegram/writer.ts":
+        'import { addNote } from "../knowledge/records.js";\nimport * as r from "../knowledge/records.js";\naddNote();\nr.addNote();',
+      "telegram/notes.ts":
+        'export * from "../knowledge/notes.js";\nexport const notes = import("../knowledge/notes.js");',
+    }),
+    [],
+  );
+});
+
+test("the import check refuses a tree where an unscoped read is gone", () => {
+  assert.throws(
+    () => importsFoundIn({ "knowledge/records.ts": "export function getRecord(): void {}" }),
+    /exports no searchRecords/,
+  );
 });
 
 /** A version 4 store as Phases 1 to 3 left it, with its managed files. */
