@@ -4,7 +4,7 @@ import type { ChatRecord, ScopedMemory } from "../knowledge/chat-memory.js";
 import { Grant } from "../people/people.js";
 import type { AnswerSynthesisProvider } from "../synthesis/provider.js";
 import type { ObjectSchema } from "../synthesis/schema.js";
-import { findRecords } from "../telegram/ask.js";
+import { findRecords, leftOutNotice, withinBudget } from "../telegram/ask.js";
 import type { ReplyFile } from "../telegram/messaging.js";
 import { readForm, RequestNotReadError } from "../telegram/requests.js";
 import {
@@ -23,7 +23,7 @@ import {
   type ChartSpec,
 } from "./chart-spec.js";
 import { paintChart, type ChartPainter } from "./paint-chart.js";
-import { clipQuote, fileName, oneLine, renderReport } from "./report-page.js";
+import { fileName, oneLine, renderReport } from "./report-page.js";
 import {
   maxSections,
   readReportSpec,
@@ -89,7 +89,7 @@ const wishSchema: ObjectSchema = {
 
 const wishInstructions = [
   "A person asks for a report on what was said in a chat. Read which one.",
-  "form: 'timeline' for a timeline or things in order of time, 'slides' for slides or a presentation, 'overview' for an overview or a short outline to unfold, 'chart' for a chart, a graph, or a plot of numbers, 'report' for anything else.",
+  "form: 'timeline' for a timeline or things in order of time, 'slides' for slides or a presentation, 'overview' for an overview, a tree, or a short outline to unfold, 'chart' for a chart, a graph, or a plot of numbers, 'report' for anything else.",
   "scope: 'everything' when they want all that was discussed and name no topic, otherwise 'topic'.",
   "topic: the topic, copied word for word from the message. Leave it out for 'everything'.",
 ].join("\n");
@@ -108,68 +108,53 @@ const reportInstructions = [
 const nothingFound = "I couldn't find anything about that in this chat's memory.";
 
 interface Gathered {
-  /** The most wanted first. */
+  /** What fits, oldest first. */
   records: ChatRecord[];
-  /** How many records there are on the subject. */
+  /** How many records on the subject did not fit, and of how many. */
+  leftOut: number;
   total: number;
 }
 
-function gatherAll({ memory, scope }: ScopedMemory): Gathered {
-  const records = memory
+/** The newest of everything. */
+function gatherAll({ memory, scope }: ScopedMemory, room: number): Gathered {
+  const all = memory
     .between(scope, {
       since: "0000-01-01T00:00:00.000Z",
       until: "9999-12-31T00:00:00.000Z",
     })
     .reverse();
-  return { records, total: records.length };
+  const records = withinBudget(all, room).reverse();
+  return { records, leftOut: all.length - records.length, total: all.length };
 }
 
-function gatherOn(topic: string, chat: ScopedMemory): Gathered {
-  const { found, supplied, total } = findRecords(chat, topic, maxFound);
-  const ids = new Set(found.map(({ id }) => id));
-  return {
-    records: [...found, ...supplied.filter(({ id }) => !ids.has(id))],
-    total,
-  };
+/** The best matches, with the messages around them. */
+function gatherOn(topic: string, chat: ScopedMemory, room: number): Gathered {
+  const { found, supplied, total } = findRecords(chat, topic, {
+    limit: maxFound,
+    room,
+  });
+  return { records: supplied, leftOut: total - found.length, total };
 }
 
 interface Note {
   record: ChatRecord;
-  /** The words of the record, as far as the model sees them. */
+  /** The words of the record, as the model sees them. */
   said: string;
   /** The words with their day and author. */
   line: string;
 }
 
 /** On one line, so that no text can pass for a note of its own. */
-function noteOf(record: ChatRecord, timeZone: string): Omit<Note, "record"> {
+function noteOf(record: ChatRecord, timeZone: string): Note {
   const day = dayName(localDate(timeOf(record), timeZone));
   const author = authorName(record.message?.authorName) ?? "unknown author";
   const words = [record.title ?? "", record.normalizedText].join(" ");
-  const said = clipQuote(oneLine(words));
-  return { said, line: `[${day}] ${plainLine(author, 40)}: ${said}` };
-}
-
-/** The first notes that fit, oldest first. */
-function notesWithin(
-  room: number,
-  records: readonly ChatRecord[],
-  timeZone: string,
-): Note[] {
-  const numbering = "999. \n".length;
-  const notes: Note[] = [];
-  for (const record of records) {
-    const note = noteOf(record, timeZone);
-    room -= note.line.length + numbering;
-    if (room < 0) {
-      break;
-    }
-    notes.push({ record, ...note });
-  }
-  return notes.sort(
-    (one, other) =>
-      Date.parse(timeOf(one.record)) - Date.parse(timeOf(other.record)),
-  );
+  const said = oneLine(words);
+  return {
+    record,
+    said,
+    line: `[${day}] ${plainLine(author, 40)}: ${said}`,
+  };
 }
 
 function counted(records: readonly ChatRecord[]): string {
@@ -200,28 +185,10 @@ async function fillFrom(
   }
 }
 
-/** What the notes were chosen from. */
-interface Reading extends Gathered {
-  all: boolean;
+/** What the model reads, and the line that says what it does not. */
+interface Reading {
   notes: Note[];
-}
-
-/** Says so when not all there is was read; one line or none. */
-function partlyRead({ all, notes, records, total }: Reading): string[] {
-  const read = new Set(notes.map(({ record }) => record.id));
-  const matching = records.slice(0, Math.min(total, records.length));
-  const used = matching.filter(({ id }) => read.has(id)).length;
-  if (used >= total) {
-    return [];
-  }
-  const noun = matching.every(({ message }) => message !== null)
-    ? "messages"
-    : "records";
-  return [
-    all
-      ? `I read only the newest ${used} of ${total} ${noun}.`
-      : `I read only the ${used} best matching of ${total} ${noun}.`,
-  ];
+  notice: string[];
 }
 
 /** The records of the notes that the parts of a report came from. */
@@ -260,7 +227,7 @@ async function writeReport(
   return {
     text: [
       `Here is the report "${plainLine(spec.title, 100)}", made from ${counted(citedIn(notes, spec.sections))}.`,
-      ...partlyRead(reading),
+      ...reading.notice,
     ].join("\n"),
     file: renderReport(
       spec,
@@ -311,7 +278,7 @@ async function writeChart(
       text: [
         "I found too few numbers on that in this chat's memory to draw a chart.",
         ...leftOut,
-        ...partlyRead(reading),
+        ...reading.notice,
       ].join("\n"),
     };
   }
@@ -322,7 +289,7 @@ async function writeChart(
       [
         `Here is the chart "${plainLine(spec.title, 100)}": ${spec.points.length} points, made from ${counted(cited)}.`,
         ...leftOut,
-        ...partlyRead(reading),
+        ...reading.notice,
       ].join("\n"),
       cited.map((record) => toCitation(record, timeZone)),
     ),
@@ -355,13 +322,6 @@ export async function makeReport(
   const all = wish.scope === "everything";
   // Only the person's own words choose what is looked up.
   const topic = quote(words, wish.topic) ?? words;
-  const gathered = all
-    ? gatherAll(remembered.chat)
-    : gatherOn(topic, remembered.chat);
-  if (gathered.records.length === 0) {
-    return { text: nothingFound };
-  }
-
   const isChart = wish.form === chart;
   const heading = [
     // How to group the numbers is in the request, not in its topic.
@@ -370,14 +330,21 @@ export async function makeReport(
     "",
     "Notes:\n",
   ].join("\n");
+  const room = maxReportCharacters - heading.length;
+  const { records, leftOut, total } = all
+    ? gatherAll(remembered.chat, room)
+    : gatherOn(topic, remembered.chat, room);
+  if (records.length === 0) {
+    return {
+      text:
+        total === 0
+          ? nothingFound
+          : "What I found on that is too long for one report.",
+    };
+  }
   const reading: Reading = {
-    ...gathered,
-    all,
-    notes: notesWithin(
-      maxReportCharacters - heading.length,
-      gathered.records,
-      timeZone,
-    ),
+    notes: records.map((record) => noteOf(record, timeZone)),
+    notice: leftOutNotice(leftOut, total),
   };
   return isChart
     ? writeChart(heading, reading, deps)

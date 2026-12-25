@@ -359,17 +359,44 @@ test("a report on everything reads the newest that fits, and says what it left o
   assert.ok(notes.length <= maxReportCharacters);
   assert.match(notes, /idea 60 /);
   assert.doesNotMatch(notes, /idea 1 /);
-  assert.match(text, /newest \d+ of 60 messages/);
+  assert.match(text, /\(\d+ of 60 messages did not fit and are left out\.\)/);
 });
 
-test("one long message is cut and does not crowd out the rest", async () => {
+test("a message too long for a report is left out whole, and the reply says so", async () => {
   const { save, make, asked } = desk();
   save(`Lyon ${"long ".repeat(10_000)}`);
   save("Lyon by train");
-  await make("a report on the Lyon trip", lyon, written);
+  const { text } = await make("a report on the Lyon trip", lyon, written);
   const notes = asked[1]?.text ?? "";
   assert.ok(notes.length <= maxReportCharacters);
   assert.match(notes, /Lyon by train/);
+  assert.doesNotMatch(notes, /long long/);
+  assert.match(text, /\(1 of 2 messages did not fit and are left out\.\)/);
+});
+
+test("a message is read to its end", async () => {
+  const { save, make, asked } = desk();
+  save(`Lyon ${"by train ".repeat(300)}at noon`);
+  const { text } = await make("a report on the Lyon trip", lyon, { ...written, notes1: "1" });
+  assert.match(asked[1]?.text ?? "", /by train at noon/);
+  assert.doesNotMatch(text, /left out/);
+});
+
+test("there is no report when nothing on the subject fits", async () => {
+  for (const wish of [lyon, everything]) {
+    const { save, make, asked } = desk();
+    save(`Lyon ${"long ".repeat(10_000)}`);
+    const { text } = await make("a report on the Lyon trip", wish);
+    assert.equal(text, "What I found on that is too long for one report.");
+    assert.equal(asked.length, 1);
+  }
+});
+
+test("the model is told that a tree is an overview", async () => {
+  const { save, make, asked } = desk();
+  save("Lyon by train");
+  await make("the Lyon trip as a tree", { ...lyon, form: "overview" }, written);
+  assert.match(asked[0]?.instructions ?? "", /'overview' for [^']*\btree\b/);
 });
 
 test("a report needs its own permission and the one to ask the chat's memory", async () => {

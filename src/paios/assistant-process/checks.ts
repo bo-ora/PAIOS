@@ -18,6 +18,7 @@ import {
   TelegramConfigError,
 } from "../telegram/config.js";
 import type { MachineDiagnostics } from "../telegram/doctor.js";
+import { settingsFile } from "./settings-loader.js";
 
 /** The data folder of the settings; refuses one that Git would take. */
 export function assistantDataRoot(
@@ -155,7 +156,7 @@ export async function collectMachineDiagnostics(
       ...(audio.ready
         ? []
         : [
-            "Voice messages: stored but not transcribed (run './paios knowledge doctor')",
+            `Voice messages: stored but not transcribed (run '(set -a; . ./${settingsFile}; ./paios knowledge doctor)')`,
           ]),
       ...(paints ? [] : ["Charts: not available (run 'npm ci')"]),
     ],

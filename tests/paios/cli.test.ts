@@ -522,6 +522,13 @@ test("telegram serve says at startup when no owner is set", async () => {
       await startupOutput({ TELEGRAM_OWNER_ID: "100" }),
       /TELEGRAM_OWNER_ID/,
     );
+    assert.match(
+      await startupOutput({
+        TELEGRAM_OWNER_ID: "100",
+        PAIOS_MAIN_MODEL: "claude-subscription",
+      }),
+      /leave this machine\..*morning brief.*own messages.*once a day/,
+    );
   } finally {
     rmSync(dataRoot, { recursive: true, force: true });
   }

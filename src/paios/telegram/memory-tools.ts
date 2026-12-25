@@ -2,7 +2,9 @@ import type { ScopedMemory } from "../knowledge/chat-memory.js";
 import { Grant, type Person } from "../people/people.js";
 import type { AnswerSynthesisProvider } from "../synthesis/provider.js";
 import {
+  findRecords,
   handleConversation,
+  leftOutNotice,
   recentRecords,
   summarizeRecords,
   type SummarizeOutcome,
@@ -66,9 +68,7 @@ function formatSummaryReply(
   }
   const { leftOut, total, summary, citations } = outcome;
   return withSources(
-    leftOut === 0
-      ? summary
-      : `(${leftOut} of ${total} messages did not fit and are left out.)\n\n${summary}`,
+    [...leftOutNotice(leftOut, total), summary].join("\n\n"),
     citations,
   );
 }
@@ -94,12 +94,15 @@ export function listRecent(
 ): ProcessedReply {
   Grant.require(grant, "ask");
   const items = recentRecords(chat, intent);
-  const { text } = formatRecallReply(items);
+  const { text } = formatRecallReply(items, chat.timeZone);
   const top = items[0];
   return top === undefined
     ? { text }
     : { text, actions: viewSummarizeActions(top.id) };
 }
+
+const whatToSummarize =
+  "Tell me what to summarize — e.g. 'summarize today', /summarize <id>, 'summarize my recent notes', or view a record first.";
 
 export async function summarize(
   grant: AskGrant,
@@ -121,9 +124,7 @@ export async function summarize(
   } else {
     const last = chat.store.lastRecordId(chat.key);
     if (last === undefined) {
-      return {
-        text: "Tell me what to summarize — e.g. 'summarize today', /summarize <id>, 'summarize my recent notes', or view a record first.",
-      };
+      return { text: whatToSummarize };
     }
     selector = { recordId: last };
   }
@@ -158,4 +159,16 @@ export async function converse(
       chat.store,
     ),
   };
+}
+
+/** Answers a wish for a summary that names no period from what is said on its topic. */
+export async function summarizeTopic(
+  grant: AskGrant,
+  chat: ChatContext,
+  words: string,
+): Promise<ProcessedReply> {
+  Grant.require(grant, "ask");
+  return findRecords(chat, words).total === 0
+    ? { text: whatToSummarize }
+    : converse(grant, chat, words);
 }

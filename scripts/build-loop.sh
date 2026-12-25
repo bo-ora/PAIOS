@@ -263,6 +263,7 @@ probe_usage() {
 # usage information is treated as "full": never run blind.
 wait_for_headroom() {
     while [ ! -e "$STOP_FILE" ]; do
+        stop_when_out_of_time
         probe_usage
         if [ "${PROBE_EVENTS:-0}" = "0" ]; then
             wait_for_reset "" "usage could not be read"
@@ -367,8 +368,6 @@ while :; do
 
     subscription_sign_in || { say "stopped: Claude Code is no longer signed in with a Claude subscription"; exit 2; }
     wait_for_headroom || continue
-    # The wait may have lasted for days.
-    stop_when_out_of_time
 
     round=$((round + 1))
     out="$STATE_DIR/round-$(printf '%03d' "$round").jsonl"

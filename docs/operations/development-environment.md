@@ -97,8 +97,9 @@ for a chat (ADR-0005, ADR-0006, ADR-0009). With the local model no stored conten
 goes to a model provider. With a subscription, the provider gets the messages
 addressed to the bot in that chat and the stored text needed to answer them. If it
 serves the owner's private chat, it also gets, once every morning for the brief, up
-to 40 messages of the last seven days from that chat: texts and transcripts,
-without requests, documents, terminal notes, or indexed files. A web search, when it
+to 40 messages of the last seven days that the owner wrote or said in that chat: texts
+and transcripts, without forwarded or imported messages, messages of anybody else,
+requests, documents, terminal notes, or indexed files. A web search, when it
 is turned on, sends the words of the person who asks for it. `HOW_TO_USE.md`, "Set up a new machine", has the setup in
 order, from a clean machine to a running bot. The commands afterwards:
 

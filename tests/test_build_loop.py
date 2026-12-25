@@ -18,6 +18,7 @@ case "$*" in
     "auth status")
         echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}' ;;
     *"--model haiku"*)
+        if [ -e "$WORLD/unread" ]; then exit 0; fi
         if [ -e "$WORLD/unread-once" ]; then rm "$WORLD/unread-once"; exit 0; fi
         echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.1}}}}' ;;
     *)
@@ -83,6 +84,14 @@ class BuildLoopTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("usage could not be read", result.stdout)
         self.assertIn("stopped: reached 1 hours", result.stdout)
+        self.assertFalse((self.world / "sessions").exists(), result.stdout)
+
+    def test_usage_that_is_never_read_stops_at_the_hour_limit(self) -> None:
+        (self.world / "unread").touch()
+        result = self._run_loop(BUILD_LOOP_MAX_HOURS="3", BUILD_LOOP_LIMIT_WAIT_MIN="1")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("usage could not be read", result.stdout)
+        self.assertIn("stopped: reached 3 hours", result.stdout)
         self.assertFalse((self.world / "sessions").exists(), result.stdout)
 
     def test_leftovers_that_cannot_be_stashed_stop_the_loop(self) -> None:

@@ -46,6 +46,10 @@ interface Progress {
   retryAt: number;
 }
 
+/** Said wherever the owner learns that a subscription serves the private chat. */
+export const briefNotice =
+  "For the morning brief, your own messages of the last seven days in your private chat go there once a day too, without a question from you.";
+
 export function createMorningBrief(deps: MorningBriefDeps): Scheduler {
   const { schedule, people, clock, timeZone, provider, signal } = deps;
   let underway: Progress | undefined;

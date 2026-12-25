@@ -133,6 +133,14 @@ export interface ImportResult {
   skipped: number;
 }
 
+/** The types that hold a person's own words; a document may be anybody's. */
+export const ownWordTypes = ["note", "message", "audio"] as const;
+
+export interface ChatListItem extends RecordListItem {
+  /** When it was said, or captured when it is no message. */
+  sentAt: string;
+}
+
 export interface ChatListFilter {
   sourceTypes?: KnowledgeSourceType[];
   /** Leaves out what people asked the bot. */
@@ -177,7 +185,7 @@ export interface ChatMemory {
   /** Null both for an unknown id and for a record of another chat. */
   get(scope: ChatScope, id: string): ChatRecord | null;
   /** Ready records, newest first. */
-  list(scope: ChatScope, filter?: ChatListFilter): RecordListItem[];
+  list(scope: ChatScope, filter?: ChatListFilter): ChatListItem[];
   /**
    * Up to `count` statements sent before a message and as many after it, the
    * nearest in time first. Empty for a record that is no message of this chat.
@@ -471,7 +479,8 @@ export function createChatMemory(dataRoot: string): ChatMemory {
         const rows = database
           .prepare(`
             SELECT records.id, records.source_type, records.title,
-                   records.captured_at, records.source_reference, records.state
+                   records.captured_at, records.source_reference, records.state,
+                   ${sentTime} AS sent_at
             FROM records ${scopeJoin}
             WHERE records.state = 'ready' AND ${scopeFilter} ${sourceTypeFilter(types)}
               ${filter.statementsOnly === true ? notRequest : ""}
@@ -483,8 +492,11 @@ export function createChatMemory(dataRoot: string): ChatMemory {
             ...scopeParameters(scope),
             ...types,
             boundedListLimit(filter.limit),
-          ) as unknown as RecordListRow[];
-        return rows.map(rowToListItem);
+          ) as unknown as (RecordListRow & { sent_at: string })[];
+        return rows.map((row) => ({
+          ...rowToListItem(row),
+          sentAt: row.sent_at,
+        }));
       });
     },
 

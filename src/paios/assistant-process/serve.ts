@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { briefNotice } from "../brief/morning-brief.js";
 import { type CliContext, type CliIo, resolvedFetch } from "../cli-context.js";
 import { createGoogleAuth } from "../google/auth.js";
 import { createGoogleCalendar } from "../google/calendar.js";
@@ -172,7 +173,7 @@ export async function serveAssistant(
       io.stdout(
         telegramConfig.ownerId === undefined
           ? `The main model ${modelConfig.main} serves nobody: it is for the owner's private chat.\n`
-          : `The owner's private chat is served by ${modelConfig.main}: its questions and the stored text needed to answer them leave this machine.\n`,
+          : `The owner's private chat is served by ${modelConfig.main}: its questions and the stored text needed to answer them leave this machine. ${briefNotice}\n`,
       );
     }
     if (webSearch !== undefined) {

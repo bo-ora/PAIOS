@@ -274,7 +274,9 @@ describe("the assistant commands", () => {
   test("the status names a store that is locked", async (t) => {
     const system = await openSystem(t);
     assert.equal((await system.run("start")).exitCode, 0);
-    const database = new DatabaseSync(join(system.dataRoot, "knowledge.sqlite"));
+    const database = new DatabaseSync(join(system.dataRoot, "knowledge.sqlite"), {
+      timeout: 5_000,
+    });
     try {
       database.exec("BEGIN EXCLUSIVE");
       await until(

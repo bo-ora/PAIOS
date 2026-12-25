@@ -31,7 +31,7 @@ import { FakeCalendar } from "./calendar-contract.js";
 import { FakeClock } from "./clock-contract.js";
 import { FakeEmail } from "./email-contract.js";
 import { onlyLocal } from "./model-fakes.js";
-import { FakeAssistantProvider, fakeSynthesis } from "./telegram-fakes.js";
+import { FakeAssistantProvider, fakeSynthesis, inboundFor } from "./telegram-fakes.js";
 
 const roots: string[] = [];
 after(() => {
@@ -103,6 +103,7 @@ function bench({ isConnected = true, maxReplyLength = 4_096 } = {}): Bench {
           chat: { memory, scope: ChatScope.of(workspace, { ownerLibrary: true }) },
           workspace,
           reminders,
+          forwarded: () => new Set(),
           synthesis: {
             structure: async (request) => {
               asked.push(request);
@@ -471,4 +472,50 @@ test("the brief of the running assistant gives the model no note from the termin
   assert.deepEqual(others, []);
   assert.match(asked?.text ?? "", /car insurance/);
   assert.doesNotMatch(asked?.text ?? "", /clinic/);
+});
+
+test("the brief gives the model only what the owner wrote in the private chat", async () => {
+  const world = bench();
+  const now = Date.now();
+  const at = (hours: number): string => new Date(now + hours * 3_600_000).toISOString();
+  const { provider: synthesis, structureCalls } = fakeSynthesis("", (_, schema) =>
+    "note1" in schema.properties ? { note1: "none" } : { request: "remember" },
+  );
+  world.clock.set(at(-1));
+  const run = async (provider: FakeAssistantProvider): Promise<void> => {
+    await runAssistantOnce({
+      dataRoot: world.root,
+      tempRoot: join(world.root, "tmp"),
+      provider,
+      models: onlyLocal(synthesis),
+      memory: world.memory,
+      chats: createChatRegistry(world.root),
+      people: createPeople(world.root, { ownerId: "100" }),
+      clock: world.clock,
+      timeZone: "UTC",
+    });
+  };
+  const written = { workspace: owner, chatType: "private", senderId: "100", timestamp: at(-1) } as const;
+  await run(
+    new FakeAssistantProvider([
+      inboundFor("text", { ...written, cursor: "1", messageId: "1", text: "tomorrow: renew the car insurance" }),
+      inboundFor("text", { ...written, cursor: "2", messageId: "2", text: "tomorrow: her secret surgery", forwarded: true }),
+    ]),
+  );
+  const scope = ChatScope.of(owner, { ownerLibrary: false });
+  world.memory.importMessages(scope, [
+    { messageId: "3", text: "tomorrow: the old school party", sentAt: at(-2), authorId: "100" },
+  ]);
+  world.memory.save(scope, {
+    messageId: "4", text: "tomorrow: my dentist", sentAt: at(-2), authorId: "222",
+  });
+
+  world.clock.set(at(24));
+  world.schedule.settle(at(-24).slice(0, 10));
+  world.schedule.setTime("00:00");
+  await run(new FakeAssistantProvider([]));
+  const asked = structureCalls.filter(({ schema }) => "note1" in schema.properties);
+  assert.equal(asked.length, 1);
+  assert.match(asked[0]?.text ?? "", /car insurance/);
+  assert.doesNotMatch(asked[0]?.text ?? "", /surgery|party|dentist/);
 });

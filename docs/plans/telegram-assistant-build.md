@@ -587,7 +587,8 @@ here, with the chunk that made them.
 - 8: An event that a person deleted is not created again by a repeated request.
 - 8: No model takes part in a change of permissions beyond recognizing the kind of
   request. Every word must be one the code knows, or nothing changes. The person
-  is named by alias only; ADR-0009 would also allow a reply or a mention.
+  is named by alias, by a reply to one of their messages, or by a mention that carries
+  their user id. An `@name` carries none, and Telegram does not tell whose it is.
   "Manage permissions" cannot be given, and a forwarded message is refused.
 - 8: The doctor shows whether the calendar is configured, not whether the sign-in
   works, because that needs a call to Google.
@@ -632,8 +633,10 @@ here, with the chunk that made them.
 - 10: A part that fails says so and the others still come. Only a failure of the
   store holds the whole brief back until the store is there again.
 - 10: Plans come from at most 40 notes of the last seven days in the owner's private
-  chat. Only messages of that chat count, not the owner library. The model names a note and quotes it; the code shows only words of that
-  note. Without notes no model is called, and reminders are listed even if it fails.
+  chat. Only what the owner wrote or said there counts: no forwarded or imported message,
+  no message of anybody else, no document, and nothing of the owner library. A forwarded
+  message is known by the mark that keeps it out of the profiles. The model names a note
+  and quotes it; the code shows only words of that note. Without notes no model is called, and reminders are listed even if it fails.
 - 10: No model reads email or the calendar. Subjects, senders, and event titles are
   cut to one line without links, commands, or direction marks.
 - 10: The brief and the reminders run in loops of their own, so a slow brief does
@@ -674,8 +677,8 @@ here, with the chunk that made them.
   A quotation that is not in the message drops the entry.
 - 12: Editing a message hides its entries until it is read again. Forgetting closes the
   message for good, whatever it is changed to.
-- 12: Forwarded messages teach nothing: they are somebody else's words. Imported ones do
-  not either.
+- 12: Forwarded messages teach nothing: they are somebody else's words. Imported ones
+  and documents do not either.
 - 12: The limits are 1500 characters for a person and 120 for an entry, held in code. A
   model only names entries that others make superfluous. It never rewrites one, and
   without a usable answer the oldest entries go.
@@ -694,8 +697,8 @@ here, with the chunk that made them.
 - 13: The model names notes by number and code turns the numbers into ids. A part without
   a valid number is dropped, and a report without parts is not sent. Code cannot check
   that a note supports what the part says; the quoted sources let a reader do so.
-- 13: The model reads at most 8,000 characters, 600 of each message, and writes at most
-  8 parts. The reply says how many messages were read when not all were.
+- 13: The model reads at most 8,000 characters, each message whole or not at all, and
+  writes at most 8 parts. The reply says how many messages were left out.
 - 13: Title, overview, and headings are cut to a fixed number of lines, so the folded
   page always fits two screens. A report and a timeline unfold from the top while there
   is room. An overview always starts folded.
@@ -1107,7 +1110,7 @@ here, with the chunk that made them.
   return a `Period`. "What did I capture today" still lists the newest records
   of any day.
 - For chunk 5: when replies are split, remove the cut in `withSources`.
-- For chunk 6: `maxSummaryCharacters` in `telegram/ask.ts` is chosen for the
+- For chunk 6: `maxReadCharacters` in `telegram/ask.ts` is chosen for the
   local context window. `RetrievedRecord` now has `author` and `sentOn`.
 - For chunk 7: `src/paios/time-zone.ts` gives the local date of an instant and
   the start of a local day. Turning a local time of day into an instant is

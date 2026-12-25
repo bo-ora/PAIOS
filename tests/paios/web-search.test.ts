@@ -620,3 +620,15 @@ test("serve refuses a web search tool it cannot use", async () => {
   assert.match(output, /PAIOS_WEB_SEARCH/);
   assert.deepEqual(runs, []);
 });
+
+test("what the web and the chat say fits into one answer, and the reply names what does not", async () => {
+  const { asked, remembers, say } = bench(() => ({ pages: [page], text: "w".repeat(3_000) }));
+  remembers(`Lyon ${"x".repeat(5_000)}`);
+  remembers(`Lyon ${"y".repeat(5_000)}`);
+  const reply = await say("flights to Lyon?");
+  const records = asked[0]?.records ?? [];
+  assert.equal(records.length, 1);
+  const read = records.map(({ text }) => text).join("") + (asked[0]?.web?.findings ?? "");
+  assert.ok(read.length <= 10_000);
+  assert.match(reply, /^\(1 of 2 messages did not fit and are left out\.\)\n\n10 kg/);
+});

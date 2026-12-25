@@ -222,10 +222,10 @@ Each capability has an interface, a fake, and a shared contract test.
 
 - The owner signs in to Google once from the terminal. The refresh token goes
   to `.local/secrets.env`.
-- Web search is off until `PAIOS_WEB_SEARCH` names a tool. A chat on the
-  local model sends only the words of the person asking, never text taken
-  from memory. A chat with a cloud model may enrich the query from its own
-  memory.
+- Web search is off until `PAIOS_WEB_SEARCH` names a tool. The search receives
+  only the words of the person asking, never text taken from memory, whatever
+  model serves the chat (amended after review: a chat with a cloud model was
+  once allowed to enrich the query from its own memory).
 - Links come from the tool's search results, never from the model's text.
 - Codex is not an adapter for web search: the JSON output of version 0.146.0
   does not hold the addresses of the pages found, so the rule above cannot be

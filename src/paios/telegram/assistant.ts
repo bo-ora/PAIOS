@@ -39,7 +39,7 @@ import { handleReminders } from "../actions/reminders.js";
 import { searchWeb } from "../actions/web-search.js";
 import type { WebSearchProvider } from "../actions/web-search-provider.js";
 import { handleBriefTime } from "../brief/brief-time.js";
-import { createMorningBrief } from "../brief/morning-brief.js";
+import { briefNotice, createMorningBrief } from "../brief/morning-brief.js";
 import { createBriefSchedule } from "../brief/schedule.js";
 import { createProfileStore, type ProfileStore } from "../profiles/entries.js";
 import { createProfileLearner } from "../profiles/learner.js";
@@ -74,6 +74,7 @@ import {
   converse,
   listRecent,
   summarize,
+  summarizeTopic,
   viewRecord,
   viewSummarizeActions,
   type ChatContext,
@@ -208,8 +209,8 @@ const helpReply = [
   "• Attach the result.json of a Telegram Desktop export and mention me with 'import this' — I remember that history in this chat. Only the owner may do it.",
   "",
   "People:",
-  "• /permissions — what you may do. The owner can add a person's alias.",
-  "• 'allow calendar and reminders for wife', 'forbid calendar for wife' — the owner changes what a person may do.",
+  "• /permissions — what you may do. The owner can add a person's alias, or reply to a message of that person.",
+  "• 'allow calendar and reminders for wife', 'forbid calendar for wife' — the owner changes what a person may do. In a reply to that person's message no name is needed.",
   "",
   "Model:",
   "• /model — which model serves this chat. The owner can add a name to change it.",
@@ -276,15 +277,21 @@ async function handleCallback(
 function showPermissions(
   { people }: AssistantDeps,
   speaker: Person,
-  alias: string | undefined,
+  { mentions = [], repliedToId }: InboundMessage,
+  named: string | undefined,
 ): ProcessedReply | Promise<ProcessedReply> {
   const list = (person: Person): string =>
     people.capabilitiesOf(person).join(", ") || "nothing";
-  if (alias === undefined) {
+  const id =
+    named === undefined
+      ? repliedToId
+      : mentions.find(({ text }) => text === named)?.id;
+  if (named === undefined && (id === undefined || speaker.role !== "owner")) {
     return { text: `You may: ${list(speaker)}.` };
   }
   return withPermission(people, speaker, "manage permissions", () => {
-    const person = people.named(alias);
+    const person =
+      id === undefined ? people.named(named ?? "") : people.identify(id);
     return {
       text:
         person === undefined
@@ -313,6 +320,7 @@ function showOrChooseModel(
   if (choice === undefined) {
     return { text: `The model of this chat is: ${modelOf(workspace, deps)}.` };
   }
+  const isBriefed = deps.people.identify(workspace.chatId).role === "owner";
   return withPermission(deps.people, speaker, "manage permissions", (grant) => {
     if (!isMainModel(choice)) {
       return { text: `I know these models: ${mainModels.join(", ")}.` };
@@ -322,7 +330,7 @@ function showOrChooseModel(
       text:
         choice === "local"
           ? "The model of this chat is now: local. Its text stays on this machine."
-          : `The model of this chat is now: ${choice}. The questions asked here, and the stored text needed to answer them, leave this machine and go to the provider of that subscription. Send /model local to end this.`,
+          : `The model of this chat is now: ${choice}. The questions asked here, and the stored text needed to answer them, leave this machine and go to the provider of that subscription.${isBriefed ? ` ${briefNotice}` : ""} Send /model local to end this.`,
     };
   });
 }
@@ -535,7 +543,7 @@ function runIntent(
             : "📚 Grounded mode on — I'll answer only from your cited records and refuse otherwise.",
       };
     case "permissions":
-      return showPermissions(deps, speaker, intent.alias);
+      return showPermissions(deps, speaker, message, intent.person);
     case "model":
       return showOrChooseModel(deps, speaker, message, intent.choice);
     case "inspect":
@@ -906,7 +914,12 @@ async function runFreeText(
       (grant) => ({
         text: handlePermissions(
           grant,
-          { words, isForwarded: message.forwarded === true },
+          {
+            words,
+            isForwarded: message.forwarded === true,
+            mentions: message.mentions ?? [],
+            repliedToId: message.repliedToId,
+          },
           deps.people,
         ),
       }),
@@ -921,16 +934,15 @@ async function runFreeText(
     // Reports are the only tool left.
     return runReport(words, deps, speaker, chat);
   }
-  return withPermission(deps.people, speaker, "ask", (grant) =>
-    request.kind === "summarize" && request.period !== undefined
-      ? summarize(
-          grant,
-          chat,
-          { recent: { period: request.period } },
-          message.timestamp,
-        )
-      : converse(grant, chat, words),
-  );
+  return withPermission(deps.people, speaker, "ask", (grant) => {
+    if (request.kind !== "summarize") {
+      return converse(grant, chat, words);
+    }
+    const { period } = request;
+    return period === undefined
+      ? summarizeTopic(grant, chat, words)
+      : summarize(grant, chat, { recent: { period } }, message.timestamp);
+  });
 }
 
 /**
@@ -1341,6 +1353,7 @@ function assemble(given: AssistantDeps): Assistant {
           chat: { memory: deps.memory, scope: ChatScope.of(workspace) },
           workspace,
           reminders,
+          forwarded: (recordIds) => profilesOf(deps).excluded(recordIds),
           synthesis: deps.models.providers[modelOf(workspace, deps)],
           ...(deps.calendar === undefined ? {} : { calendar: deps.calendar }),
           ...(deps.email === undefined ? {} : { email: deps.email }),

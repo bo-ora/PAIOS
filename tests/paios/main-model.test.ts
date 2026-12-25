@@ -446,3 +446,10 @@ test("serve asks the subscription of the setting and says so at the start", asyn
   assert.ok(runs[0]?.args.includes("haiku"));
   assert.match(output.join(""), /claude-subscription/);
 });
+
+test("the owner learns that the brief sends messages of the private chat, and only there", async () => {
+  const { say } = bench();
+  assert.match(await say("/model claude-subscription"), /morning brief.*own messages.*once a day/);
+  assert.doesNotMatch(await say("/model claude-subscription", inFamily), /morning brief/);
+  assert.doesNotMatch(await say("/model local"), /morning brief/);
+});

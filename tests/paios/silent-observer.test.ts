@@ -917,3 +917,67 @@ test("the doctor is ready with an owner and no list", async () => {
   );
   assert.equal(result.ready, true);
 });
+
+test("the owner reads and changes a guest's permissions by a reply, without trusting them", async () => {
+  const { deps, telegram } = bench();
+  deps.models = onlyLocal(fakeSynthesis("", () => ({ request: "permissions" })).provider);
+  const name = `@${fakeBot.username}`;
+  const says = async (
+    from: { id: number },
+    text: string,
+    extra: Record<string, unknown> = {},
+  ): Promise<string> => {
+    telegram.message(family, from, {
+      text,
+      entities: [{ type: "mention", offset: text.indexOf(name), length: name.length }],
+      ...extra,
+    });
+    await runAssistantOnce(deps);
+    return telegram.sent.at(-1)?.text ?? "";
+  };
+  const toStranger = { reply_to_message: { message_id: 1, from: stranger, text: "hi" } };
+  assert.match(await says(owner, `${name} allow calendar`, toStranger), /^Changed\. guest may: .*calendar/);
+  assert.match(await says(owner, `${name} /permissions`, toStranger), /^guest may: .*calendar/);
+
+  const picked = `${name} forbid reports for Ann`;
+  const reply = await says(owner, picked, {
+    entities: [
+      { type: "mention", offset: 0, length: name.length },
+      { type: "text_mention", offset: picked.indexOf("Ann"), length: 3, user: stranger },
+    ],
+  });
+  assert.match(reply, /^Changed\. guest may: /);
+  const guest = deps.people.identify("999");
+  assert.deepEqual(deps.people.capabilitiesOf(guest), ["ask", "web search", "calendar"]);
+  assert.equal(guest.role, "guest");
+  assert.deepEqual(deps.people.trusted().map(({ id }) => id), ["100"]);
+
+  // Anybody else still sees and changes nothing but their own.
+  const toOwner = { reply_to_message: { message_id: 1, from: owner, text: "hi" } };
+  assert.match(await says(wife, `${name} /permissions`, toOwner), /^You may: ask, web search, reports\.$/);
+  assert.match(await says(wife, `${name} forbid calendar`, toStranger), /not permitted for you/);
+  assert.ok(deps.people.capabilitiesOf(guest).includes("calendar"));
+});
+
+test("a reply names only a person who wrote the message", () => {
+  const repliedTo = (target: Record<string, unknown>): string | undefined => {
+    const update = normalizeUpdate({
+      update_id: 1,
+      message: {
+        message_id: 2, date: 1_750_000_000, chat: family, from: owner, text: "allow calendar",
+        reply_to_message: { message_id: 1, from: stranger, ...target },
+      },
+    });
+    return update !== null && "repliedToId" in update ? update.repliedToId : undefined;
+  };
+  assert.equal(repliedTo({}), "999");
+  for (const target of [
+    { from: { id: 5, is_bot: true } },
+    { from: undefined },
+    { sender_chat: { id: -500 } },
+    { forward_origin: { type: "user" } },
+    { forum_topic_created: { name: "Trips" } },
+  ]) {
+    assert.equal(repliedTo(target), undefined, JSON.stringify(target));
+  }
+});

@@ -1,5 +1,5 @@
 import * as assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -9,6 +9,7 @@ import {
   createChatMemory,
 } from "../../src/paios/knowledge/chat-memory.js";
 import { openKnowledgeDatabase } from "../../src/paios/knowledge/database.js";
+import { addFile, addNote } from "../../src/paios/knowledge/records.js";
 import type { LogEvent } from "../../src/paios/logging.js";
 import { createPeople, Grant, type Person } from "../../src/paios/people/people.js";
 import {
@@ -182,6 +183,25 @@ test("only statements of trusted people are there to be read, each once", () => 
   assert.equal(note?.recordId, first);
   bench.profiles.learn([note], []);
   assert.deepEqual(bench.unread(), []);
+});
+
+test("a document that a trusted person sends teaches nothing, a note does", () => {
+  const bench = new Bench();
+  const provenance = {
+    adapter: "telegram-document",
+    externalReference: { ...family, messageId: "1" },
+    author: { id: owner },
+    sentAt,
+  };
+  const path = join(bench.root, "article.txt");
+  writeFileSync(path, "I never want a window seat");
+  addFile(bench.root, path, provenance);
+  const note = addNote(
+    bench.root,
+    { content: "I never want an aisle seat" },
+    { ...provenance, adapter: "telegram-note", externalReference: { ...family, messageId: "2" } },
+  );
+  assert.deepEqual(bench.unread().map(({ recordId }) => recordId), [note.id]);
 });
 
 test("a message is left alone until it is old enough", () => {

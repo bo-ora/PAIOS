@@ -1,5 +1,6 @@
 import type { KnowledgeRecord } from "../types.js";
-import type { RecordListItem } from "../knowledge/records.js";
+import type { ChatListItem } from "../knowledge/chat-memory.js";
+import { localTime } from "../time-zone.js";
 
 /**
  * Formatting for Phase 3 recency recall (A) and whole-record view (B). Pure
@@ -7,12 +8,15 @@ import type { RecordListItem } from "../knowledge/records.js";
  * assistant loop (ADR-0008), not here.
  */
 
-export function formatRecallReply(items: RecordListItem[]): { text: string } {
+export function formatRecallReply(
+  items: ChatListItem[],
+  timeZone: string,
+): { text: string } {
   if (items.length === 0) {
     return { text: "I didn't find any matching records yet." };
   }
   const lines = items.map((item) => {
-    const when = item.capturedAt.slice(0, 16).replace("T", " ");
+    const when = localTime(item.sentAt, timeZone);
     const label = item.title ?? item.sourceType;
     return `• ${item.id} — ${label} (${item.sourceType}, ${when})`;
   });

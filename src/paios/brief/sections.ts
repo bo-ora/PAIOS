@@ -7,7 +7,7 @@ import {
 import type { EmailProvider } from "../actions/email-provider.js";
 import { plainLine } from "../actions/web-links.js";
 import { ConnectorError } from "../connector-error.js";
-import type { ScopedMemory } from "../knowledge/chat-memory.js";
+import { ownWordTypes, type ScopedMemory } from "../knowledge/chat-memory.js";
 import { isStorageFailure } from "../knowledge/storage-failure.js";
 import { Grant } from "../people/people.js";
 import type { ReminderStore } from "../scheduler/reminders.js";
@@ -29,10 +29,12 @@ const maxLineLength = 200;
 const notePeriodDays = 7;
 
 export interface BriefSources {
-  /** The owner's private chat: its own messages and its reminders. */
+  /** The owner's private chat: what the owner wrote there, and its reminders. */
   chat: ScopedMemory;
   workspace: Workspace;
   reminders: Pick<ReminderStore, "scheduled">;
+  /** Those of the messages that somebody else wrote and the owner passed on. */
+  forwarded: (recordIds: readonly string[]) => ReadonlySet<string>;
   /** The model that serves this chat. */
   synthesis: Pick<AnswerSynthesisProvider, "structure">;
   /** Absent until the owner has signed in. */
@@ -147,7 +149,8 @@ async function emailSection(
 }
 
 async function plansSection(
-  { chat, workspace, reminders, synthesis, timeZone }: BriefSources,
+  { person }: BriefGrants["ask"],
+  { chat, workspace, reminders, forwarded, synthesis, timeZone }: BriefSources,
   { date, now }: BriefMoment,
 ): Promise<Section> {
   const due = reminders
@@ -158,14 +161,21 @@ async function plansSection(
         `• ${localTime(dueAt, timeZone).slice(11)} ${plainLine(text, maxLineLength)} (reminder)`,
     );
   try {
-    const notes = chat.memory.between(
-      chat.scope,
-      {
-        since: startOfDay(addDays(date, -notePeriodDays), timeZone).toISOString(),
-        until: now.toISOString(),
-      },
-      ["note", "message", "audio"],
-    );
+    const written = chat.memory
+      .between(
+        chat.scope,
+        {
+          since: startOfDay(addDays(date, -notePeriodDays), timeZone).toISOString(),
+          until: now.toISOString(),
+        },
+        [...ownWordTypes],
+      )
+      .filter(
+        ({ message }) =>
+          message?.origin === "live" && message.authorId === person.id,
+      );
+    const passedOn = forwarded(written.map(({ id }) => id));
+    const notes = written.filter(({ id }) => !passedOn.has(id));
     const plans = (await findPlans(notes, date, { synthesis, timeZone }))
       .map((plan) => plainLine(plan, maxLineLength))
       .filter((plan) => plan !== "")
@@ -195,7 +205,7 @@ export async function composeBrief(
   const [calendar, email, plans] = await Promise.all([
     calendarSection(sources, moment),
     emailSection(sources, moment),
-    plansSection(sources, moment),
+    plansSection(grants.ask, sources, moment),
   ]);
   const failures = Object.entries({ calendar, email, plans }).flatMap(
     ([section, { failure }]) =>

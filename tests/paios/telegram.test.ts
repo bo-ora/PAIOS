@@ -16,7 +16,6 @@ import {
   formatRecallReply,
   formatRecordView,
 } from "../../src/paios/telegram/recall.js";
-import type { RecordListItem } from "../../src/paios/knowledge/records.js";
 import type { KnowledgeRecord } from "../../src/paios/types.js";
 import {
   defaultOllamaHost,
@@ -55,6 +54,7 @@ import { createDialogueStore } from "../../src/paios/telegram/dialogue.js";
 import {
   ChatScope,
   createChatMemory,
+  type ChatListItem,
   type ScopedMemory,
 } from "../../src/paios/knowledge/chat-memory.js";
 import { onlyLocal } from "./model-fakes.js";
@@ -475,18 +475,20 @@ test("parseIntent still treats content questions as ask, not recall", () => {
 });
 
 test("formatRecallReply lists records newest-first and handles empty", () => {
-  assert.match(formatRecallReply([]).text, /didn't find|no records/i);
-  const item: RecordListItem = {
+  assert.match(formatRecallReply([], "Europe/Kyiv").text, /didn't find|no records/i);
+  const item: ChatListItem = {
     id: "r1",
     sourceType: "note",
     title: "Groceries",
     capturedAt: "2026-06-24T10:00:00.000Z",
     sourceReference: "sources/notes/r1.txt",
     state: "ready",
+    sentAt: "2026-06-20T22:30:00.000Z",
   };
-  const text = formatRecallReply([item]).text;
+  const text = formatRecallReply([item], "Europe/Kyiv").text;
   assert.match(text, /r1/);
   assert.match(text, /Groceries/);
+  assert.match(text, /2026-06-21 01:30/);
 });
 
 function knowledgeRecordFixture(text: string): KnowledgeRecord {

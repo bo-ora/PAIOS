@@ -20,8 +20,8 @@ export type Intent =
       recent?: { sourceTypes?: KnowledgeSourceType[]; period?: Period };
     }
   | { kind: "set-mode"; mode: Mode }
-  /** Whose permissions to show: an alias, or one's own. */
-  | { kind: "permissions"; alias?: string }
+  /** Whose permissions to show, by an alias or a mention; else one's own. */
+  | { kind: "permissions"; person?: string }
   /** Shows the model that serves the chat, or changes it. */
   | { kind: "model"; choice?: string }
   | { kind: "help" };
@@ -117,7 +117,7 @@ export function parseIntent(message: InboundMessage): Intent {
   if (text.startsWith("/permissions ")) {
     return {
       kind: "permissions",
-      alias: text.slice("/permissions ".length).trim(),
+      person: text.slice("/permissions ".length).trim(),
     };
   }
   if (text === "/model") {

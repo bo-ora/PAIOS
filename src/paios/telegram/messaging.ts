@@ -38,6 +38,13 @@ export interface InboundCallback {
   callbackId: string;
 }
 
+/** A person whom a text names in a way that carries their id. */
+export interface PersonMention {
+  id: string;
+  /** The words of the text that name them. */
+  text: string;
+}
+
 export interface InboundMessage {
   provider: "telegram";
   messageId: string;
@@ -57,6 +64,10 @@ export interface InboundMessage {
   addressed: boolean;
   /** The text without the bot's name, when the text names the bot. */
   prompt?: string;
+  /** Whom the text names, the bot apart. */
+  mentions?: PersonMention[];
+  /** The person who wrote the message that this one replies to. */
+  repliedToId?: string;
   /** A new version of a message delivered earlier. */
   edited?: boolean;
   /** Written by somebody else, or at another time, and passed on. */

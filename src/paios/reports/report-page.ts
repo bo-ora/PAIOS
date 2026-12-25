@@ -54,7 +54,7 @@ export function escapeText(text: string): string {
 
 export const oneLine = (text: string): string => plain(text).replace(/\s+/gu, " ").trim();
 
-export function clipQuote(text: string): string {
+function clipQuote(text: string): string {
   const characters = [...text];
   return characters.length <= maxQuoteLength
     ? text

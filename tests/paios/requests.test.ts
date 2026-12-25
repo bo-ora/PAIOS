@@ -534,3 +534,28 @@ test("everyone heard in an active chat gets the preset, and nobody else", async 
   database.close();
   assert.deepEqual(ids.map((row) => row.person_id), ["222"]);
 });
+
+test("a summary without a period or a known topic is asked for, not denied", async () => {
+  const { deps, say, synthesis } = bench(() => ({ request: "summarize" }));
+  deps.memory.save(ChatScope.of(family), {
+    messageId: "old", text: "The budget is 600", sentAt: "2026-06-22T10:00:00.000Z",
+  });
+  for (const mode of ["/grounded", "/assist"]) {
+    await say(mode);
+    for (const text of ["summarize this chat", "підсумуй чат"]) {
+      assert.match(await say(text), /^Tell me what to summarize/, `${mode} ${text}`);
+    }
+  }
+  assert.deepEqual(synthesis.converseCalls, []);
+  await say("/grounded");
+  assert.match(await say("summarize our budget"), /^600/);
+});
+
+test("the recent list tells when a message was sent, not when it was imported", async () => {
+  const { deps, say } = bench();
+  deps.timeZone = "Europe/Kyiv";
+  deps.memory.importMessages(ChatScope.of(family), [
+    { messageId: "1", text: "We met in Lyon", sentAt: "2024-03-01T22:30:00.000Z", authorId: "222" },
+  ]);
+  assert.match(await say("recent"), /\(message, 2024-03-02 00:30\)/);
+});

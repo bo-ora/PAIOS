@@ -7,6 +7,7 @@ import {
   type InboundMessage,
   type InboundUpdate,
   type MessagingProvider,
+  type PersonMention,
   type Workspace,
 } from "./messaging.js";
 
@@ -27,6 +28,7 @@ interface RawFile {
 
 interface RawUser {
   id?: number | string;
+  is_bot?: boolean;
   first_name?: string;
   last_name?: string;
 }
@@ -53,7 +55,13 @@ interface RawMessage {
   entities?: RawEntity[];
   caption?: string;
   caption_entities?: RawEntity[];
-  reply_to_message?: { from?: RawUser; forum_topic_created?: unknown };
+  reply_to_message?: {
+    from?: RawUser;
+    /** Present when a chat or a channel speaks instead of a person. */
+    sender_chat?: unknown;
+    forward_origin?: unknown;
+    forum_topic_created?: unknown;
+  };
   migrate_to_chat_id?: number | string;
   migrate_from_chat_id?: number | string;
   voice?: RawFile;
@@ -204,13 +212,42 @@ function promptOf(
   return prompt.replace(/[ \t]{2,}/g, " ").trim();
 }
 
-function isReplyToBot(message: RawMessage, bot: BotIdentity): boolean {
-  const target = message.reply_to_message;
+function repliedMessage({
+  reply_to_message: target,
+}: RawMessage): RawMessage["reply_to_message"] {
   // The first message of a forum topic "replies" to the topic's creation.
-  return (
-    target?.from?.id !== undefined &&
-    target.forum_topic_created === undefined &&
-    String(target.from.id) === bot.id
+  return target?.forum_topic_created === undefined ? target : undefined;
+}
+
+function isReplyToBot(message: RawMessage, bot: BotIdentity): boolean {
+  const from = repliedMessage(message)?.from;
+  return from?.id !== undefined && String(from.id) === bot.id;
+}
+
+/** Undefined when a bot or a chat wrote it, or when the words are another's. */
+function repliedPersonId(message: RawMessage): string | undefined {
+  const target = repliedMessage(message);
+  return target?.from?.id === undefined ||
+    target.from.is_bot === true ||
+    target.sender_chat !== undefined ||
+    target.forward_origin !== undefined
+    ? undefined
+    : String(target.from.id);
+}
+
+/** An `@name` is not among them: Telegram does not tell whose it is. */
+function mentionsIn(
+  text: string,
+  entities: RawEntity[],
+  bot: BotIdentity | undefined,
+): PersonMention[] {
+  return entities.flatMap(({ type, offset = 0, length = 0, user }) =>
+    type !== "text_mention" ||
+    user?.id === undefined ||
+    user.is_bot === true ||
+    String(user.id) === bot?.id
+      ? []
+      : [{ id: String(user.id), text: text.slice(offset, offset + length) }],
   );
 }
 
@@ -279,16 +316,16 @@ export function normalizeUpdate(
   }
   const chatType = chatTypeOf(message.chat);
   const text = message.text ?? message.caption;
+  const entities =
+    (message.text === undefined
+      ? message.caption_entities
+      : message.entities) ?? [];
   const prompt =
     bot === undefined || text === undefined
       ? undefined
-      : promptOf(
-          text,
-          (message.text === undefined
-            ? message.caption_entities
-            : message.entities) ?? [],
-          bot,
-        );
+      : promptOf(text, entities, bot);
+  const mentions = mentionsIn(text ?? "", entities, bot);
+  const repliedToId = repliedPersonId(message);
   const senderName = nameOf(message.from);
   const base = {
     provider: "telegram" as const,
@@ -303,6 +340,8 @@ export function normalizeUpdate(
       prompt !== undefined ||
       (bot !== undefined && isReplyToBot(message, bot)),
     ...(prompt === undefined ? {} : { prompt }),
+    ...(mentions.length === 0 ? {} : { mentions }),
+    ...(repliedToId === undefined ? {} : { repliedToId }),
     ...(raw.edited_message === undefined ? {} : { edited: true }),
     ...(message.forward_origin === undefined ? {} : { forwarded: true }),
     timestamp:

@@ -4,6 +4,7 @@ import {
   type People,
   type Person,
 } from "../people/people.js";
+import type { PersonMention } from "../telegram/messaging.js";
 import { normalizeWords, word } from "./when.js";
 
 /**
@@ -36,6 +37,10 @@ const allowWords = word(
 const refuseWords = word(
   "refuse|forbid|deny|revoke|remove|disable|disallow|withdraw|take away|заборони|забороняю|заборонити|забери|відклич|вимкни|прибери",
 );
+/** The person whose message the owner replies to. */
+const repliedPerson = word(
+  "him|her|them|this (?:person|guest)|йому|їй|їм|цій людині|цьому гостю",
+);
 /** Words that change nothing about what is asked. */
 const fillers = new Set(
   "a an the my our please for to from of and also use using set add access permission permissions be able будь ласка і й та для до в у мою моїй моєму доступ користуватися використовувати".split(
@@ -48,11 +53,15 @@ export interface PermissionRequest {
   words: string;
   /** Somebody else's words, which the owner only passed on. */
   isForwarded: boolean;
+  /** Whom the words name in a way that carries their id. */
+  mentions?: readonly PersonMention[];
+  /** Whose message the owner replies to. */
+  repliedToId?: string | undefined;
 }
 
 export function handlePermissions(
   grant: Grant<"manage permissions">,
-  { words, isForwarded }: PermissionRequest,
+  { words, isForwarded, mentions = [], repliedToId }: PermissionRequest,
   people: People,
 ): string {
   Grant.require(grant, "manage permissions");
@@ -63,7 +72,12 @@ export function handlePermissions(
     `${person.name} may: ${people.capabilitiesOf(person).join(", ") || "nothing"}.`;
 
   const named = new Map<string, Person>();
-  let rest = normalizeWords(words).replace(/[\p{L}\p{M}\p{N}_'-]+/gu, (token) => {
+  let unnamed = words;
+  for (const { id, text } of mentions) {
+    unnamed = unnamed.replace(text, () => " ");
+    named.set(id, people.identify(id));
+  }
+  let rest = normalizeWords(unnamed).replace(/[\p{L}\p{M}\p{N}_'-]+/gu, (token) => {
     const person = people.named(token);
     if (person === undefined) {
       return token;
@@ -71,14 +85,19 @@ export function handlePermissions(
     named.set(person.id, person);
     return " ";
   });
-  const [person, ...others] = named.values();
-
   /** Cuts every match out of what is left and tells whether there was one. */
   const takeOut = (pattern: RegExp): boolean => {
     const before = rest;
     rest = rest.replace(pattern, " ");
     return rest !== before;
   };
+  if (
+    repliedToId !== undefined &&
+    (takeOut(repliedPerson) || named.size === 0)
+  ) {
+    named.set(repliedToId, people.identify(repliedToId));
+  }
+  const [person, ...others] = named.values();
   if (takeOut(managing)) {
     return "Nothing changed: only the owner can manage permissions.";
   }
@@ -101,7 +120,10 @@ export function handlePermissions(
     meant.length === 0 ||
     unknown
   ) {
-    return "Nothing changed: I did not understand every word. Name one person by the alias in the settings and what to allow or forbid, such as: allow calendar and reminders for wife. There are: ask, web search, calendar, reminders, reports, email, import.";
+    return "Nothing changed: I did not understand every word. Name one person by the alias in the settings, or reply to a message of that person, and say what to allow or forbid, such as: allow calendar and reminders for wife. There are: ask, web search, calendar, reminders, reports, email, import.";
+  }
+  if (person.role === "owner") {
+    return `Nothing changed: the owner's permissions are fixed. ${list(person)}`;
   }
   const before = people.capabilitiesOf(person);
   people.change(grant, person, isAllowed ? { allow: meant } : { refuse: meant });

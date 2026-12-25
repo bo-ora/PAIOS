@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { handlePermissions } from "../../src/paios/actions/permissions.js";
+import {
+  handlePermissions,
+  type PermissionRequest,
+} from "../../src/paios/actions/permissions.js";
 import {
   createPeople,
   Grant,
@@ -21,7 +24,7 @@ after(() => {
 
 function bench(): {
   people: People;
-  say: (words: string, isForwarded?: boolean) => string;
+  say: (words: string, extra?: Partial<PermissionRequest>) => string;
   wifeMay: () => string;
 } {
   const root = mkdtempSync(join(tmpdir(), "paios-permission-tool-"));
@@ -34,8 +37,8 @@ function bench(): {
   assert.ok(grant instanceof Grant);
   return {
     people,
-    say: (words, isForwarded = false) =>
-      handlePermissions(grant, { words, isForwarded }, people),
+    say: (words, extra = {}) =>
+      handlePermissions(grant, { words, isForwarded: false, ...extra }, people),
     wifeMay: () => people.capabilitiesOf(people.identify("200")).join(", "),
   };
 }
@@ -115,7 +118,7 @@ test("the right to manage permissions cannot be given, and the reply says so", (
 
 test("a forwarded message changes nothing: somebody else wrote it", () => {
   const { say, wifeMay } = bench();
-  assert.match(say("allow calendar for the wife", true), /forwarded/);
+  assert.match(say("allow calendar for the wife", { isForwarded: true }), /forwarded/);
   assert.equal(wifeMay(), preset);
 });
 
@@ -140,4 +143,34 @@ test("only a grant to manage permissions opens it", () => {
     }
   }
   assert.equal(wifeMay(), preset);
+});
+
+test("a reply or a mention names a person who has no alias", () => {
+  const { people, say } = bench();
+  const guest = people.identify("999");
+  assert.match(say("allow calendar", { repliedToId: "999" }), /^Changed\. guest may: .*calendar/);
+  assert.match(say("forbid web search for them", { repliedToId: "999" }), /^Changed\./);
+  assert.match(
+    say("allow reminders for Ann Lee", { mentions: [{ id: "999", text: "Ann Lee" }] }),
+    /^Changed\./,
+  );
+  assert.deepEqual(people.capabilitiesOf(guest), ["ask", "reports", "calendar", "reminders"]);
+  assert.equal(people.identify("999").role, "guest");
+  assert.ok(!people.trusted().some(({ id }) => id === "999"));
+});
+
+test("a reply never adds a second person to the one who is named", () => {
+  const { people, say, wifeMay } = bench();
+  const guest = people.identify("999");
+  const before = people.capabilitiesOf(guest);
+  assert.match(say("allow calendar for wife", { repliedToId: "999" }), /^Changed\. wife/);
+  assert.match(say("allow reminders for wife and them", { repliedToId: "999" }), /^Nothing changed/);
+  assert.match(say("allow calendar for them"), /^Nothing changed/);
+  assert.equal(wifeMay(), `${preset}, calendar`);
+  assert.deepEqual(people.capabilitiesOf(guest), before);
+});
+
+test("a reply to the owner's own message changes nothing", () => {
+  const { say } = bench();
+  assert.match(say("forbid email", { repliedToId: "100" }), /owner's permissions are fixed/);
 });

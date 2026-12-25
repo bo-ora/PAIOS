@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -182,4 +183,18 @@ test("the machine check names a data folder and a tool that will not do", async 
     PAIOS_MAIN_MODEL: "codex-subscription",
   });
   assert.deepEqual(found.problems, []);
+});
+
+test("the command of the voice notice checks what the settings file names", async () => {
+  const root = temporaryRoot();
+  mkdirSync(join(root, ".local"));
+  writeFileSync(join(root, ".local", "secrets.env"), "PAIOS_WHISPER_MODEL_PATH='/no such/model.bin'\n");
+  writeFileSync(join(root, "paios"), '#!/bin/sh\necho "$*: $PAIOS_WHISPER_MODEL_PATH"\n', { mode: 0o755 });
+  const { notices } = await collectMachineDiagnostics(root, { PATH: "" });
+  const command = /^Voice messages: .*\(run '(.*)'\)$/.exec(
+    notices.find((line) => line.startsWith("Voice messages: ")) ?? "",
+  )?.[1];
+  assert.ok(command !== undefined);
+  const { stdout } = spawnSync("/bin/sh", ["-c", command], { cwd: root, encoding: "utf8", env: {} });
+  assert.equal(stdout, "knowledge doctor: /no such/model.bin\n");
 });

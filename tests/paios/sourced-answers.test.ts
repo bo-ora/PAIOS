@@ -19,7 +19,7 @@ import type {
 import {
   answerQuestion,
   formatAnswerReply,
-  maxSummaryCharacters,
+  maxReadCharacters,
 } from "../../src/paios/telegram/ask.js";
 import {
   processMessage,
@@ -277,7 +277,7 @@ test("a period without messages is reported without a model call", async () => {
 
 test("a summary that leaves messages out says how many", async () => {
   const { say, given, ask } = bench();
-  const long = "a".repeat(Math.floor(maxSummaryCharacters / 3));
+  const long = "a".repeat(Math.floor(maxReadCharacters / 3));
   for (let hour = 1; hour <= 4; hour++) {
     say(`${String(hour)} ${long}`, `2026-12-01T0${String(hour)}:00:00Z`);
   }
@@ -304,7 +304,7 @@ test("many short messages also count against the budget", async () => {
 
 test("a period with only one overlong message is not summarized in silence", async () => {
   const { say, given, ask } = bench();
-  say("a".repeat(maxSummaryCharacters + 1), "2026-12-01T09:00:00Z");
+  say("a".repeat(maxReadCharacters + 1), "2026-12-01T09:00:00Z");
   const reply = await ask("summarize today", "2026-12-01T10:00:00.000Z");
   assert.match(reply, /too long/);
   assert.equal(given.length, 0);
@@ -312,7 +312,7 @@ test("a period with only one overlong message is not summarized in silence", asy
 
 test("a single record that is too long is not summarized in silence", async () => {
   const { say, given, ask } = bench();
-  const long = say("a".repeat(maxSummaryCharacters + 1), "2026-12-01T09:00:00Z");
+  const long = say("a".repeat(maxReadCharacters + 1), "2026-12-01T09:00:00Z");
   const short = say("we fly at nine", "2026-12-01T09:10:00Z");
   assert.match(await ask(`/summarize ${long}`, "2026-12-01T10:00:00.000Z"), /too long/);
   assert.equal(given.length, 0);
@@ -321,7 +321,7 @@ test("a single record that is too long is not summarized in silence", async () =
 
 test("a summary of recent records says how many did not fit", async () => {
   const { say, given, ask } = bench();
-  const long = "a".repeat(Math.floor(maxSummaryCharacters / 3));
+  const long = "a".repeat(Math.floor(maxReadCharacters / 3));
   for (let hour = 1; hour <= 4; hour++) {
     say(`${String(hour)} ${long}`, `2026-12-01T0${String(hour)}:00:00Z`);
   }
@@ -348,4 +348,26 @@ test("a summary request may name a period, and nothing else changes", () => {
   });
   // A statement that opens with the same word is still a statement.
   assert.deepEqual(read("підсумок за сьогодні: все купили"), { kind: "capture" });
+});
+
+test("a record too long for an answer is named instead of being cut", async () => {
+  const { chat, say, given, model } = bench();
+  const id = say(`The hotel ${"x".repeat(maxReadCharacters)} costs 120`, "2026-11-04T10:00:00Z");
+  const result = await answerQuestion(chat, "what does the hotel cost?", model(() => "120", () => true));
+  assert.deepEqual(given, []);
+  const reply = formatAnswerReply(result);
+  assert.match(reply, /^What I found on that is too long for one answer\./);
+  assert.ok(reply.includes(`/show ${id}`), reply);
+});
+
+test("an answer says how many of the records found did not fit", async () => {
+  const { chat, say, given, model } = bench();
+  for (const day of ["02", "03", "04"]) {
+    say(`hotel ${"x".repeat(4_500)}`, `2026-11-${day}T10:00:00Z`);
+  }
+  const result = await answerQuestion(chat, "hotel", model(() => "120", () => true));
+  const read = (given[0] ?? []).map(({ text }) => text);
+  assert.equal(read.length, 2);
+  assert.ok(read.join("").length <= maxReadCharacters);
+  assert.match(formatAnswerReply(result), /^\(1 of 3 messages did not fit and are left out\.\)\n\n120/);
 });

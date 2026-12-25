@@ -1,13 +1,11 @@
 import type { KnowledgeSourceType } from "../types.js";
 import type {
+  ChatListItem,
   ChatRecord,
   ScopedMemory,
   TimeRange,
 } from "../knowledge/chat-memory.js";
-import {
-  KnowledgeInputError,
-  type RecordListItem,
-} from "../knowledge/records.js";
+import { KnowledgeInputError } from "../knowledge/records.js";
 import {
   toSearchQuery,
   type AnswerSynthesisProvider,
@@ -32,12 +30,16 @@ import {
  */
 
 export interface AskResult {
-  outcome: SynthesisOutcome;
+  /** `too-long`: there are records, but none fits into one answer. */
+  outcome: SynthesisOutcome | "too-long";
   answer: string;
-  /** Oldest first. */
+  /** Oldest first; for `too-long` the records that did not fit. */
   citations: Citation[];
   /** False when the answer names no source and the citations are what was found. */
   namesSources: boolean;
+  /** How many of the records found were left out, and of how many. */
+  leftOut: number;
+  total: number;
 }
 
 export const maxAskSources = 5;
@@ -50,15 +52,49 @@ const neighbourCount = 2;
 /** Neighbours are context, so a long one must not crowd out what was found. */
 const maxNeighbourCharacters = 4_000;
 
-function withNeighbours(chat: ScopedMemory, found: ChatRecord[]): ChatRecord[] {
+/**
+ * What a model may read of the memory at once. It fits the context window also
+ * in Ukrainian, at about two characters per token, headings included.
+ */
+export const maxReadCharacters = 10_000;
+const headingCharacters = 100;
+
+function costOf({ title, normalizedText }: ChatRecord): number {
+  return (title?.length ?? 0) + normalizedText.length + headingCharacters;
+}
+
+/** The records that fit, whole; the first come first. */
+export function withinBudget(
+  records: readonly ChatRecord[],
+  room = maxReadCharacters,
+): ChatRecord[] {
+  return records.filter((record) => {
+    const cost = costOf(record);
+    const fits = cost <= room;
+    room -= fits ? cost : 0;
+    return fits;
+  });
+}
+
+/** Says so when something did not fit; one line or none. */
+export function leftOutNotice(leftOut: number, total: number): string[] {
+  return leftOut === 0
+    ? []
+    : [`(${leftOut} of ${total} messages did not fit and are left out.)`];
+}
+
+function withNeighbours(
+  chat: ScopedMemory,
+  found: ChatRecord[],
+  room: number,
+): ChatRecord[] {
   const gathered = new Map(found.map((record) => [record.id, record]));
-  let room = maxNeighbourCharacters;
   for (const { id } of found) {
     for (const near of chat.memory.neighbours(chat.scope, id, neighbourCount)) {
-      const { length } = near.normalizedText;
-      if (!gathered.has(near.id) && length <= room) {
+      const cost = costOf(near);
+      if (!gathered.has(near.id) && cost <= room) {
         gathered.set(near.id, near);
-        room -= length;
+        room -= cost;
       }
     }
   }
@@ -72,19 +108,27 @@ const noSources: AskResult = {
   answer: "",
   citations: [],
   namesSources: false,
+  leftOut: 0,
+  total: 0,
 };
 
 /**
  * What the chat holds on a question: the records found, and with them, oldest
  * first, the messages around them that a model needs to understand them.
- * `found` starts with the best match; `total` counts all that matched.
+ * `found` starts with the best match, and what did not fit into `room` is in
+ * `tooLong`; `total` counts all that matched.
  */
 export function findRecords(
   chat: ScopedMemory,
   question: string,
-  limit = maxAskSources,
-): { found: ChatRecord[]; supplied: ChatRecord[]; total: number } {
-  const nothing = { found: [], supplied: [], total: 0 };
+  { limit = maxAskSources, room = maxReadCharacters } = {},
+): {
+  found: ChatRecord[];
+  tooLong: ChatRecord[];
+  supplied: ChatRecord[];
+  total: number;
+} {
+  const nothing = { found: [], tooLong: [], supplied: [], total: 0 };
   const query = toSearchQuery(question);
   if (query.length === 0) {
     return nothing;
@@ -102,11 +146,22 @@ export function findRecords(
     return nothing;
   }
 
-  const found = hits
+  const matching = hits
     .slice(0, limit)
     .map((hit) => chat.memory.get(chat.scope, hit.recordId))
     .filter((record) => record !== null);
-  return { found, supplied: withNeighbours(chat, found), total: hits.length };
+  const found = withinBudget(matching, room);
+  const left = found.reduce((rest, record) => rest - costOf(record), room);
+  return {
+    found,
+    tooLong: matching.filter((record) => !found.includes(record)),
+    supplied: withNeighbours(
+      chat,
+      found,
+      Math.min(left, maxNeighbourCharacters),
+    ),
+    total: hits.length,
+  };
 }
 
 /** What is known of the people of the chat, with the source of each entry. */
@@ -121,10 +176,23 @@ export async function answerQuestion(
   timeZone = systemTimeZone(),
   preferences?: SuppliedPreferences,
 ): Promise<AskResult> {
-  const { found, supplied } = findRecords(chat, question);
+  const { found, tooLong, supplied } = findRecords(chat, question);
+  const counts = {
+    leftOut: tooLong.length,
+    total: found.length + tooLong.length,
+  };
+  const unanswered: AskResult =
+    tooLong.length === 0
+      ? noSources
+      : {
+          ...noSources,
+          ...counts,
+          outcome: "too-long",
+          citations: tooLong.map((record) => toCitation(record, timeZone)),
+        };
   const known = preferences?.citations ?? [];
   if (found.length === 0 && known.length === 0) {
-    return noSources;
+    return unanswered;
   }
   const result = await provider.synthesize({
     question,
@@ -134,7 +202,7 @@ export async function answerQuestion(
   const namesSources = result.citedRecordIds.length > 0;
   if (found.length === 0 && !namesSources) {
     // The preferences had nothing to do with the question.
-    return noSources;
+    return unanswered;
   }
   const cited = namesSources
     ? result.citedRecordIds
@@ -152,6 +220,7 @@ export async function answerQuestion(
       ),
     ].filter(({ recordId }) => cited.includes(recordId)),
     namesSources,
+    ...counts,
   };
 }
 
@@ -174,27 +243,6 @@ export interface SummarizeOutcome {
 
 export const maxSummarizeSources = 5;
 
-/**
- * What a summary may read. It fits the model's context window also in
- * Ukrainian, at about two characters per token, headings included.
- */
-export const maxSummaryCharacters = 10_000;
-const headingCharacters = 100;
-
-/** The newest records that fit, oldest first. */
-function withinBudget(records: ChatRecord[]): ChatRecord[] {
-  let room = maxSummaryCharacters;
-  return [...records]
-    .reverse()
-    .filter((record) => {
-      const cost = record.normalizedText.length + headingCharacters;
-      const fits = cost <= room;
-      room -= fits ? cost : 0;
-      return fits;
-    })
-    .reverse();
-}
-
 /** "Notes" covers chat messages too: to a person both are what was written. */
 function writtenTypes(types: KnowledgeSourceType[]): KnowledgeSourceType[] {
   return types.includes("note") ? [...types, "message"] : types;
@@ -204,7 +252,7 @@ function writtenTypes(types: KnowledgeSourceType[]): KnowledgeSourceType[] {
 export function recentRecords(
   chat: ScopedMemory,
   filter: { sourceTypes?: KnowledgeSourceType[]; limit?: number },
-): RecordListItem[] {
+): ChatListItem[] {
   const { sourceTypes, limit } = filter;
   return chat.memory.list(chat.scope, {
     statementsOnly: true,
@@ -256,7 +304,8 @@ export async function summarizeRecords(
       .map((id) => readyRecord(chat, id))
       .filter((record) => record !== null);
   }
-  const records = withinBudget(selected);
+  // The newest are kept.
+  const records = withinBudget(selected.reverse()).reverse();
   const counts = {
     leftOut: selected.length - records.length,
     total: selected.length,
@@ -362,14 +411,22 @@ export function formatAnswerReply(result: AskResult): string {
   if (result.outcome === "no-sources") {
     return "I couldn't find anything about that in this chat's memory.";
   }
-  if (result.outcome === "refused" || result.answer.trim().length === 0) {
-    return "I couldn't answer that from your stored knowledge.";
+  if (result.outcome === "too-long") {
+    return withSources(
+      "What I found on that is too long for one answer.",
+      result.citations,
+    );
   }
-  return withSources(
-    result.answer,
-    result.citations,
-    result.namesSources
-      ? undefined
-      : "what the search found; the answer names none",
-  );
+  return [
+    ...leftOutNotice(result.leftOut, result.total),
+    result.outcome === "refused" || result.answer.trim().length === 0
+      ? "I couldn't answer that from your stored knowledge."
+      : withSources(
+          result.answer,
+          result.citations,
+          result.namesSources
+            ? undefined
+            : "what the search found; the answer names none",
+        ),
+  ].join("\n\n");
 }

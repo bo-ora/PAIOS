@@ -167,17 +167,19 @@ This also works for a rented server with Linux. Whoever runs that server can rea
 on it, and the local model needs its memory there too. Never let two machines run the
 same bot: Telegram gives each message to only one of them.
 
-On the old machine, stop the bot for good and pack its memory:
+On the old machine, stop the bot for good and pack its memory. If `PAIOS_DATA_ROOT` is
+set in your settings, add `--data-root` with that folder to the last command:
 
 ```bash
-./paios assistant stop
-./paios assistant autostart off
+./paios assistant stop &&
+./paios assistant autostart off &&
 ./paios knowledge backup "$HOME/paios-backup"
 ```
 
-If `PAIOS_DATA_ROOT` is set in your settings, add `--data-root` with that folder to the
-last command. If it says that messages wait outside of the backup, start and stop the
-assistant once and pack again, into a new folder.
+Each command runs only if the one before it succeeded. If `stop` says that the assistant
+is still finishing its work, wait a little and run all of it again. If the last one
+says that messages wait outside of the backup, start and stop the assistant once and
+pack again, into a new folder.
 
 Bring two things to the new machine over a connection you trust: the folder
 `paios-backup` into your home folder, and the file `.local/secrets.env` into the same
@@ -185,10 +187,12 @@ place in the new copy of the repository. Both are private. If the settings hold 
 the old machine, change them.
 
 On the new machine do steps 1 to 5 of [Set up a new machine](#set-up-a-new-machine). Your
-settings file is kept. Then, before step 6, unpack the memory:
+settings file is kept. Then, before step 6, unpack the memory. If the settings you brought
+along set `PAIOS_DATA_ROOT`, put that folder in both commands instead of
+`.local/paios/knowledge`; the assistant would otherwise start with an empty memory:
 
 ```bash
-mkdir -p .local/paios/knowledge
+mkdir -p .local/paios/knowledge &&
 ./paios knowledge restore "$HOME/paios-backup" --data-root .local/paios/knowledge
 ```
 
@@ -202,20 +206,25 @@ time of the brief are all there. Then:
 
 ## Update PAIOS
 
+If `PAIOS_DATA_ROOT` is set in your settings, put that folder in the `cp` command instead
+of `.local/paios/knowledge`.
+
 ```bash
-./paios assistant stop
-mkdir -p "$HOME/backups"
-cp -R .local/paios/knowledge "$HOME/backups/paios-knowledge-$(date +%Y-%m-%d-%H%M%S)"
-git pull
-npm ci
-npm run build
+./paios assistant stop &&
+mkdir -p "$HOME/backups" &&
+cp -R .local/paios/knowledge "$HOME/backups/paios-knowledge-$(date +%Y-%m-%d-%H%M%S)" &&
+git pull &&
+npm ci &&
+npm run build &&
 ./paios assistant start
 ```
 
+Each command runs only if the one before it succeeded. If `stop` says that the assistant
+is still finishing its work, wait a little and run all of it again.
+
 Do not leave the copy out. A new version may change the format of the knowledge store.
 The start then converts the store without asking, and an older PAIOS cannot open it any
-more. Use your own path if `PAIOS_DATA_ROOT` is set. When the new version works, delete
-the copy.
+more. When the new version works, delete the copy.
 
 ## Prepare the CLI
 
@@ -513,7 +522,9 @@ settings, stop it and start it again.
 
 The settings live in `.local/secrets.env`, one `NAME=value` per line. Put a value
 with spaces or special characters in single quotes. The `assistant` and `telegram`
-commands read the file themselves, and it wins over a value set in the shell:
+commands read the file themselves, and it wins over a value set in the shell. The
+`knowledge` commands do not. To check the voice settings of the file, run
+`(set -a; . ./.local/secrets.env; ./paios knowledge doctor)`.
 
 - `TELEGRAM_BOT_TOKEN`: the token from @BotFather.
 - `TELEGRAM_OWNER_ID`: your numeric Telegram user id. Your private chat with
@@ -637,8 +648,11 @@ When Telegram upgrades a group to a supergroup, the memory moves along. If the
 group is in `TELEGRAM_ALLOWED_CHAT_IDS` and no owner id is set, put the new id
 in the list as well.
 
-An edited message changes the stored text. Telegram does not tell bots about
-deleted messages, so a deleted message stays in the memory.
+An edited message changes the stored text. A note from a private chat is also kept as a
+file, and that file keeps the first wording, on the disk and in every
+`knowledge backup`. Editing a message therefore does not remove a password from there.
+Telegram does not tell bots about deleted messages, so a deleted message stays in the
+memory.
 
 ### People and permissions
 
@@ -648,12 +662,15 @@ with `ask`, `web search`, and `reports`. The code checks the permission before
 anything runs; the model has no say in it.
 
 - `/permissions` shows what you may do. Everyone can send it.
-- `/permissions wife` shows what that person may do. Only the owner can send it.
+- `/permissions wife` shows what that person may do. Only the owner can send it. The
+  owner can also send `/permissions` as a reply to a message of that person.
 
 An alias in `TELEGRAM_TRUSTED_PEOPLE` gives a person a name and no rights. It
-also lets the bot learn that person's preferences; see
-[What it learns about you](#what-it-learns-about-you). An alias is one word, and `owner` and `guest` are taken. A person can
-have several, such as `wife:222,дружина:222`; the first one is shown.
+also makes the person trusted: the bot learns their preferences and uses preferences in
+chats with them; see [What it learns about you](#what-it-learns-about-you). So give an
+alias only to people you trust in this way. For anyone else use a reply, as described
+below. An alias is one word, and `owner` and `guest` are taken. A person can have
+several, such as `wife:222,дружина:222`; the first one is shown.
 
 Only the owner can change what a person may do. Write it to the bot, with the
 alias; in a group, mention the bot:
@@ -662,7 +679,17 @@ alias; in a group, mention the bot:
 - "forbid calendar for wife", "дозволь календар дружині"
 
 There are `ask`, `web search`, `calendar`, `reminders`, `reports`, `email`, and
-`import`. The bot answers with what the person may do now. The change works at
+`import`.
+
+A person without an alias is named by a reply. Reply to one of their messages in the
+group and mention the bot: "@your_bot forbid web search", or "@your_bot allow calendar
+for them". This does not make the person trusted, and the bot learns nothing about them.
+The bot calls such a person "guest". You can also mention somebody who has no Telegram
+username, by picking the name from the list that Telegram offers. An `@name` does not
+work, because Telegram does not tell the bot whose it is; reply instead. A reply to a
+forwarded message or to an anonymous administrator names nobody.
+
+The bot answers with what the person may do now. The change works at
 once and in every chat. If the message has a word the bot does not know here,
 such as "until Friday", nothing changes and it says so. Aliases must be written
 exactly as in the settings, so add the Ukrainian forms you use, such as
@@ -747,17 +774,18 @@ nowhere else. The brief has three parts:
 
 - **Calendar**: the events of the day in your main calendar.
 - **Email**: unread mail in the inbox since the last brief.
-- **Plans**: what you wrote or said in the private chat in the last seven days
+- **Plans**: what you yourself wrote or said in the private chat in the last seven days
   about this day, and the reminders due today. The model of the chat picks the
   messages; the text shown is always taken from the message itself.
 
 For the plans, the model gets the newest 40 of those messages at most, each cut to
 300 characters, with the day it was written. These are your texts and the
-transcripts of your voice messages and audio files. Questions and requests to the
-bot, documents, notes added in the terminal, indexed files, and other chats are not
-read for the brief. If your private chat uses a subscription model, these messages
-go to its provider once every morning, without a question from you, and this uses a
-little of the subscription. With the local model they stay on this machine. The
+transcripts of your voice messages and audio files. Forwarded messages, an imported
+history, messages of anybody else, questions and requests to the bot, documents, notes
+added in the terminal, indexed files, and other chats are not read for the brief. If
+your private chat uses a subscription model, these messages go to its provider once every morning, without a question from you, and this uses a
+little of the subscription. The bot says so when you choose such a model there, and when
+it starts. With the local model they stay on this machine. The
 calendar, email, and reminders never go to a model for the brief.
 
 It needs `TELEGRAM_OWNER_ID`, and you must have written to the bot once, because a
@@ -804,7 +832,7 @@ network connection, and it loads nothing. A chart comes as an image instead.
 | "a report on …" | Parts one below the other, open as far as two phone screens go |
 | "… as a timeline" | The same, in order of date |
 | "… as slides" | Slides to swipe sideways |
-| "… as an overview" | Folded parts; tap one for its details |
+| "… as an overview", "… as a tree" | Folded parts; tap one for its details |
 | "a report on everything we discussed" | A report on the newest messages |
 | "chart our food spending" | A bar chart as an image |
 | "a line chart of her weight" | A line chart as an image |
@@ -813,7 +841,8 @@ network connection, and it loads nothing. A chart comes as an image instead.
   messages with author and date. A model writes the parts, so check what matters
   against the quotation.
 - **Limits.** A report has up to 8 parts and is made from about 8,000 characters of
-  messages. The reply says when it could not read all of them.
+  messages. Messages are read whole: one that does not fit is left out, and the reply
+  says how many were. If nothing fits, there is no report.
 - **Charts.** A chart shows one row of 2 to 12 numbers that stand in the chat. A
   number that is not in the messages a point names is left out, and the reply says
   so. The bot adds numbers up, but does not convert currencies or units. The sources
@@ -913,6 +942,11 @@ first: who wrote it, on which day, and in which chat. Send the `/show` command
 below a source to read it in full. If the search finds nothing on the question,
 the bot says so.
 
+The bot reads up to five matching messages or documents, whole, and up to 10,000
+characters in all; for a [web search](#web-search), what the web says counts too. What
+does not fit is left out, and the reply says how many. If nothing fits, the bot does not
+answer but lists what it found, so that you can read it with `/show`.
+
 The list says "the answer names none" when the model did not say what it used.
 It then shows what the search found, so check those messages yourself. An
 answer too long for one Telegram message comes in several.
@@ -926,7 +960,8 @@ in the request. Questions and commands to the bot are left out.
 
 `/summarize <id>` summarizes one record, `summarize this` the last one you sent or
 looked at, and `summarize my recent notes` the newest five. If you name a topic,
-as in "summarize our hotel options", the bot answers it like a question.
+as in "summarize our hotel options", the bot answers it like a question. If it finds
+nothing on that, as with "summarize this chat", it asks you to name a period or a record.
 
 One summary reads up to 10,000 characters. If there is more, the bot summarizes the
 newest messages that fit and says how many it left out. A single record that is
@@ -952,7 +987,7 @@ The bot keeps a short list of preferences for you, the owner, and for each
 person in `TELEGRAM_TRUSTED_PEOPLE`, such as "avoids window seats". It learns
 them by itself from what these people write, about ten minutes after a message.
 About anybody else it learns nothing; their messages stay ordinary chat memory.
-It does not learn from forwarded messages or from an imported history.
+It does not learn from forwarded messages, from documents, or from an imported history.
 
 - "what do you know about my preferences?", "що ти знаєш про мої вподобання?"
   shows your own list, with the message each entry comes from. Nobody can ask

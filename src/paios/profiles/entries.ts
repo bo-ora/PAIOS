@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { normalizeWords } from "../actions/when.js";
+import { ownWordTypes } from "../knowledge/chat-memory.js";
 import { openKnowledgeDatabase } from "../knowledge/database.js";
 import type { Workspace } from "../telegram/messaging.js";
 
@@ -63,6 +64,8 @@ export interface ProfileStore {
   forget(personId: string, entryIds: readonly string[]): void;
   /** Has a message teach nothing, whatever it says. */
   exclude(recordId: string): void;
+  /** Those of the messages that `exclude` was called for. */
+  excluded(recordIds: readonly string[]): ReadonlySet<string>;
   /** How many characters the profile has, in all chats together. */
   sizeOf(personId: string): number;
 }
@@ -93,6 +96,7 @@ const unreadNotes = `
   JOIN records AS record ON record.id = source.record_id
   LEFT JOIN profile_readings AS reading ON reading.record_id = record.id
   WHERE source.origin = 'live' AND source.role = 'statement'
+    AND record.source_type IN (${ownWordTypes.map((type) => `'${type}'`).join(", ")})
     AND record.state = 'ready' AND source.sent_at <= ?
     AND (
       reading.record_id IS NULL
@@ -314,6 +318,20 @@ export function createProfileStore(dataRoot: string): ProfileStore {
             .prepare("DELETE FROM profile_entries WHERE id = ? AND person_id = ?")
             .run(id, personId);
         }
+      });
+    },
+
+    excluded(recordIds) {
+      return withDatabase((database) => {
+        // A message closed by `forget` keeps the text that was read.
+        const rows = database
+          .prepare(`
+            SELECT record_id AS id FROM profile_readings
+            WHERE closed = 1 AND text = ''
+              AND record_id IN (SELECT value FROM json_each(?))
+          `)
+          .all(JSON.stringify(recordIds)) as { id: string }[];
+        return new Set(rows.map(({ id }) => id));
       });
     },
 
