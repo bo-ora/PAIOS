@@ -11,7 +11,9 @@ import { collectMachineDiagnostics } from "./assistant-process/checks.js";
 import {
   reportAssistantStatus,
   startAssistant,
+  startTour,
   stopAssistant,
+  stopTour,
 } from "./assistant-process/commands.js";
 import { serveAssistant } from "./assistant-process/serve.js";
 import {
@@ -368,6 +370,8 @@ const assistantUsage = `Usage:
   ./paios assistant stop
   ./paios assistant status
   ./paios assistant autostart on|off
+  ./paios assistant demo          the bot leads the owner through a tour in the group
+  ./paios assistant demo stop     ends the tour
   ./paios assistant serve
   ./paios assistant google-login
 `;
@@ -428,6 +432,8 @@ const assistantCommands: Readonly<
   status: reportAssistantStatus,
   "autostart on": switchAutostartOn,
   "autostart off": switchAutostartOff,
+  demo: startTour,
+  "demo stop": stopTour,
   serve: serveAssistant,
   "google-login": runGoogleSignIn,
 };

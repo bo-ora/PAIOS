@@ -155,7 +155,8 @@ shortcuts and no workarounds standing in for real behavior.
 ## Verification Method
 
 - **Stories.** Each item is specified as executable Gherkin feature files
-  in `tests/assistant/` (11 features, 77 scenarios), bound to Node tests by
+  in `tests/assistant/` (12 features, 84 scenarios; the guided tour, 7 scenarios, was added at the
+  owner's request on 2026-12-25), bound to Node tests by
   the binder in `tests/support/`. A scenario whose code does not exist is
   bound to a failing test and tagged `@wip`.
 - **Red to green.** A chunk is finished when its scenarios pass without the

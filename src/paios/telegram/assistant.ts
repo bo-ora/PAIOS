@@ -59,6 +59,14 @@ import {
   type Scheduler,
 } from "../scheduler/scheduler.js";
 import { localTime, systemTimeZone } from "../time-zone.js";
+import { lastTourStep } from "../tour/steps.js";
+import { createTourScheduler } from "../tour/tour-scheduler.js";
+import {
+  createTourStore,
+  tourEventOf,
+  tourMessageKey,
+  type TourStore,
+} from "../tour/tours.js";
 import type { SuppliedPreferences } from "./ask.js";
 import {
   captureMessage,
@@ -214,6 +222,9 @@ const helpReply = [
   "",
   "Model:",
   "• /model — which model serves this chat. The owner can add a name to change it.",
+  "",
+  "Tour:",
+  "• /demo — in a group, I lead the owner through what I do, one small step at a time. /demo next skips a step, /demo stop ends the tour.",
   "",
   "In a group I remember what is said there and reply only when you mention me, reply to me, or name me in a command.",
 ].join("\n");
@@ -526,6 +537,75 @@ function confirm(
   return { text, actions: viewSummarizeActions(recordId) };
 }
 
+function toursOf(deps: AssistantDeps): TourStore {
+  return createTourStore(deps.dataRoot, deps.clock ?? systemClock);
+}
+
+const noTour = "No tour is running. Send /demo in a group to start one.";
+
+/**
+ * Starts the guided tour, skips its current step, or ends it, for the owner
+ * alone. It only changes what the store says of the tour: the step itself is
+ * posted by the tour's scheduler, so a start or a skip has no words of its own.
+ */
+function runTour(
+  action: Extract<Intent, { kind: "demo" }>["action"],
+  message: InboundMessage,
+  deps: AssistantDeps,
+  speaker: Person,
+): ProcessedReply {
+  const decision = deps.people.authorize(speaker, "manage permissions");
+  if (!(decision instanceof Grant) || speaker.role !== "owner") {
+    return { text: "Only the owner can start, skip, or end the tour." };
+  }
+  const { workspace, chatType } = message;
+  const tours = toursOf(deps);
+  // A tour belongs to a chat, not to one of its topics.
+  const chat: Workspace = {
+    channel: workspace.channel,
+    chatId: workspace.chatId,
+  };
+  if (action === "stop") {
+    return {
+      text: tours.end()
+        ? "The tour is over. I am a silent observer here again. Send /demo in a group to start it anew."
+        : noTour,
+    };
+  }
+  if (action === "next") {
+    const tour = tours.active();
+    if (tour === undefined) {
+      return { text: noTour };
+    }
+    if (tour.workspace.chatId !== chat.chatId) {
+      return {
+        text: "The tour is held in another chat. Send /demo next there, or /demo stop to end it.",
+      };
+    }
+    if (tour.step >= lastTourStep) {
+      return { text: "The tour has no further step to skip to." };
+    }
+    // Only the step that was shown when this command arrived is skipped, and
+    // once: by now the tour may have moved on by itself, and the step that is
+    // current then was not the one meant. That step is posted without words
+    // from here.
+    tours.skip(chat, tourMessageKey(message));
+    return { text: "" };
+  }
+  if (chatType === "private") {
+    return {
+      text: "The tour belongs in a group. Send /demo in a group that I am in.",
+    };
+  }
+  if (!deps.chats.isActive(chat)) {
+    return {
+      text: "I do not listen to this chat, so I cannot hold the tour here.",
+    };
+  }
+  tours.start(chat);
+  return { text: "" };
+}
+
 /** Runs what a pattern recognized; none of it needed a model to be read. */
 function runIntent(
   intent: Exclude<Intent, { kind: "capture" }>,
@@ -549,6 +629,8 @@ function runIntent(
       return showPermissions(deps, speaker, message, intent.person);
     case "model":
       return showOrChooseModel(deps, speaker, message, intent.choice);
+    case "demo":
+      return runTour(intent.action, message, deps, speaker);
     case "inspect":
       return withPermission(deps.people, speaker, "ask", (grant) =>
         viewRecord(grant, chat, intent.recordId),
@@ -1159,6 +1241,60 @@ async function storeMessage(
   return "handled";
 }
 
+/**
+ * Whether a message addressed to the bot is a request that can do a step of
+ * the tour: words of the owner's own, or one of the kinds a step asks for (a
+ * question, a summary; a reminder, a chart and a report are free text). A
+ * fixed command such as /start or /help, a tapped button, and a file are not:
+ * pressing Start in the private chat must not pass for asking there.
+ */
+function isTourRequest(message: InboundMessage, intent: Intent): boolean {
+  return (
+    message.kind === "text" &&
+    (isFreeText(message, intent) ||
+      intent.kind === "ask" ||
+      intent.kind === "summarize")
+  );
+}
+
+/**
+ * Tells the tour what the owner did: `received` when a message is stored,
+ * `handled` when its request was answered. The tour's own commands are never
+ * told as doing a step, and no other fixed command or tapped button is; a
+ * `/demo next` is only noted when it arrives, with the step it then means.
+ * Returns whether the tour moved on.
+ */
+function tellTour(
+  message: InboundMessage,
+  phase: "received" | "handled",
+  deps: AssistantDeps,
+): boolean {
+  const owner = deps.people.owner();
+  if (owner === undefined) {
+    return false;
+  }
+  const intent = parseIntent(message);
+  const event = tourEventOf(message, owner.id, phase);
+  if (event === undefined) {
+    return false;
+  }
+  const isRequest =
+    event.kind === "request-received" || event.kind === "request-handled";
+  if (intent.kind === "demo") {
+    if (intent.action === "next" && event.kind === "request-received") {
+      toursOf(deps).requestSkip(
+        { channel: event.workspace.channel, chatId: event.workspace.chatId },
+        event.message,
+      );
+    }
+    return false;
+  }
+  if (isRequest && !isTourRequest(message, intent)) {
+    return false;
+  }
+  return toursOf(deps).observe(event) !== undefined;
+}
+
 const wentWrong =
   "Something went wrong handling that message; please try again.";
 
@@ -1195,9 +1331,13 @@ async function workOn(
       kept,
       isYoungerThan(awaitFileForMilliseconds, createdAt),
     );
-    return failure === undefined
-      ? { outcome: "handled", reply }
-      : { outcome: "error", reason: failure, reply };
+    if (failure !== undefined) {
+      return { outcome: "error", reason: failure, reply };
+    }
+    // A reply needs words or a file: an empty one is not sent.
+    return reply.text.length === 0 && reply.file === undefined
+      ? { outcome: "handled" }
+      : { outcome: "handled", reply };
   } catch (error) {
     if (isPassing(error)) {
       throw error;
@@ -1237,6 +1377,54 @@ function assemble(given: AssistantDeps): Assistant {
   const reminders = createReminderStore(deps.dataRoot);
   const clock = deps.clock ?? systemClock;
   const timeZone = deps.timeZone ?? systemTimeZone();
+  const tours = toursOf(deps);
+
+  /**
+   * The message is safe by now, so nothing the tour does may count against it:
+   * only a store that is away is passed on. When a message is stored, that
+   * leaves the update to be taken in again. When a request was handled, the
+   * note is tried again a few times (see `finished` below); a store that stays
+   * away longer leaves the step open, and the owner moves on with /demo next.
+   */
+  function noteForTour(
+    message: InboundMessage,
+    phase: "received" | "handled",
+  ): boolean {
+    try {
+      return tellTour(message, phase, deps);
+    } catch (error) {
+      if (isStorageFailure(error)) {
+        throw error;
+      }
+      log({ event: "tour", outcome: "error", reason: failureReason(error) });
+      return false;
+    }
+  }
+
+  let botName: string | undefined;
+  const posting = createTourScheduler({
+    tours,
+    clock,
+    provider,
+    botName: () => botName,
+    log,
+  });
+  /** Posts the step of the tour that is due; asks no model. */
+  const tour: Scheduler = {
+    async tick() {
+      if (botName === undefined && provider.botName !== undefined) {
+        try {
+          // The name is asked for only when a step is to be written.
+          if (tours.active()?.posted === false) {
+            botName = await provider.botName();
+          }
+        } catch {
+          // The step then shows no mention; the scheduler reports a store that is away.
+        }
+      }
+      return posting.tick();
+    },
+  };
 
   async function store(update: InboundUpdate): Promise<void> {
     const report = (event: string, outcome: string, reason?: string): void =>
@@ -1262,6 +1450,9 @@ function assemble(given: AssistantDeps): Assistant {
       const outcome = await storeMessage(update, deps, queue);
       if (outcome !== undefined) {
         report("message", outcome);
+      }
+      if (outcome !== "ignored") {
+        noteForTour(update, "received");
       }
     } catch (error) {
       if (isStorageFailure(error)) {
@@ -1295,6 +1486,25 @@ function assemble(given: AssistantDeps): Assistant {
     work: (row) => workOn(row, deps, queue),
     serves: (lane) =>
       lane !== transcriptionLane || deps.transcription !== undefined,
+    async finished({ work }, outcome) {
+      if (work.kind !== "message" || !wantsReply(work.message)) {
+        return;
+      }
+      const { message } = work;
+      const isMoved =
+        parseIntent(message).kind === "demo" ||
+        (outcome === "handled" &&
+          // The request is off the queue, so nothing brings this back: a store
+          // that is busy just now is waited for here.
+          (await withRetry(
+            () => Promise.resolve().then(() => noteForTour(message, "handled")),
+            { sleep: deps.sleep, signal },
+          )));
+      if (isMoved) {
+        // The answer is out, so the step follows it without waiting for a tick.
+        await tour.tick();
+      }
+    },
     log,
     retry: { sleep: deps.sleep, signal },
   });
@@ -1340,6 +1550,7 @@ function assemble(given: AssistantDeps): Assistant {
     idle: () => lanes.idle(),
     schedulers: [
       reporting(createScheduler({ reminders, clock, provider, log })),
+      tour,
       createProfileLearner({
         profiles: profilesOf(deps),
         people: deps.people,

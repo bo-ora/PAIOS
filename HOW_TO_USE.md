@@ -512,6 +512,7 @@ Rebuild does not rewrite managed source files or record identifiers.
 ./paios assistant status   # tells which part works and which does not
 ./paios assistant stop     # finishes the work in hand and stops
 ./paios assistant autostart on   # starts it whenever you log in; `off` ends that
+./paios assistant demo     # the bot starts a guided tour in your group; `demo stop` ends it
 ```
 
 `start` ends with `ready`. If something is wrong, it says what, and starts
@@ -653,6 +654,46 @@ file, and that file keeps the first wording, on the disk and in every
 `knowledge backup`. Editing a message therefore does not remove a password from there.
 Telegram does not tell bots about deleted messages, so a deleted message stays in the
 memory.
+
+### Guided tour
+
+The bot can show you what it does. It writes first, one small step at a time:
+what the ability is, exactly what to write, and what to expect. When you have
+tried a step and the bot has answered, the next step comes by itself, until
+everything is shown.
+
+Start it in one of two ways. Only the owner can.
+
+```bash
+./paios assistant demo
+```
+
+This needs a running assistant, `TELEGRAM_OWNER_ID`, and a group you added the
+bot to. The tour goes to the group you added it to last, and the first step
+arrives within some seconds. A group that the bot knows only from the list of
+allowed chats is not chosen. Or send `/demo` to the bot in the group you want,
+as `/demo@your_bot` or as a reply to one of its messages.
+
+- `/demo next`, as a reply to the bot, skips the step it waits for. Use it when
+  an answer failed or you do not want to try a step.
+- `/demo stop`, or `./paios assistant demo stop` in the terminal, ends the tour.
+  The bot is silent again.
+- Only what you do counts. Other people can write and ask meanwhile; the tour
+  waits for you.
+- The tour survives a restart and goes on at the same step.
+- There is one tour at a time. Starting it again in the same group shows the
+  current step again; starting it in another group moves it there.
+- The first step asks for a message without a mention. If nothing happens then,
+  group privacy is still on: see [Groups](#groups). Removing the bot from the
+  group ends the tour, so after you add it again, start the tour again with
+  `/demo@your_bot` in the group or `./paios assistant demo`.
+
+The texts of the tour are fixed; the tour itself asks no model. The steps you
+try are ordinary requests and use the model of the chat. The tour shows silent
+remembering, answers with sources, the sealed memory of a chat, the summary of
+a day, reminders, voice messages, charts, and reports. Its last message names
+what needs a setup first: calendar, email, the morning brief, web search, the
+import of a history, profiles, and the choice of the model.
 
 ### People and permissions
 

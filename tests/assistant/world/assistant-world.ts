@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
+import { startTour } from '../../../src/paios/assistant-process/commands.js';
+import { claimInstance, type Instance } from '../../../src/paios/assistant-process/instance.js';
 import type { FetchLike } from '../../../src/paios/http-fetch.js';
 import type { AudioProcessingOptions } from '../../../src/paios/knowledge/audio-processing.js';
 import type { AudioProcessRunner } from '../../../src/paios/knowledge/audio-normalizer.js';
@@ -28,6 +30,7 @@ import {
 import { createProfileStore, type ProfileStore } from '../../../src/paios/profiles/entries.js';
 import { isTrustedChat } from '../../../src/paios/profiles/trust.js';
 import { paintChart } from '../../../src/paios/reports/paint-chart.js';
+import { setting } from '../../../src/paios/settings.js';
 import type { ModelQuestion } from '../../../src/paios/synthesis/operations.js';
 import { createClaudeCode } from '../../../src/paios/synthesis/claude-code.js';
 import { createModels, mainModels, type MainModel } from '../../../src/paios/synthesis/select.js';
@@ -44,6 +47,14 @@ import { createFileCursorStore } from '../../../src/paios/telegram/cursor-store.
 import type { InboundUpdate } from '../../../src/paios/telegram/messaging.js';
 import { spoolFolder } from '../../../src/paios/telegram/spool.js';
 import { createTelegramProvider } from '../../../src/paios/telegram/telegram-provider.js';
+import {
+    tourStep,
+    tourStepNamed,
+    tourSteps,
+    type TourStep,
+    type TourStepName,
+} from '../../../src/paios/tour/steps.js';
+import { createTourStore } from '../../../src/paios/tour/tours.js';
 import { createClaudeWebSearch } from '../../../src/paios/web/claude-web-search.js';
 import { StepLog } from '../../support/step-log.js';
 import { chatMemoryContract } from '../../paios/chat-memory-contract.js';
@@ -168,6 +179,20 @@ interface BriefRow {
     lastDate: string;
 }
 
+/** The guided tour in the store, read past the code under test. */
+export interface TourRow {
+    chatId: string;
+    step: number;
+    posted: number;
+}
+
+/** What a command said in the terminal, and how it ended. */
+interface TerminalRun {
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+}
+
 type ModelUse = 'reading' | 'writing';
 
 /** What the code did during one When. */
@@ -233,6 +258,11 @@ export interface Happened {
     /** Ids of the chats where the code would use profiles, now and before. */
     trustedChats: string[];
     trustedChatsBefore: string[];
+    /** The guided tour as it is now, and as it was before; undefined when none runs. */
+    tour: TourRow | undefined;
+    tourBefore: TourRow | undefined;
+    /** The command that was run in the terminal, if one was. */
+    terminal: TerminalRun | undefined;
 }
 
 /** What a model finds in the message that holds the words. */
@@ -875,6 +905,191 @@ export function countingReminders(chat: FakeChat): Observation {
     };
 }
 
+/** The step whose text this is, as the bot writes it with its own name. */
+function tourStepOf(text: string): TourStep | undefined {
+    return tourSteps.find((step) => step.text(fakeBot.username) === text);
+}
+
+/** The steps of the tour among what was sent, the closing message apart. */
+function tourStepsIn({ sent }: Happened): { chatId: string; text: string; step: TourStep }[] {
+    return sent.flatMap((message) => {
+        const step = tourStepOf(message.text);
+        return step === undefined || step.kind === 'closing' ? [] : [{ ...message, step }];
+    });
+}
+
+function closingIn({ sent }: Happened): { chatId: string; text: string }[] {
+    return sent.filter(({ text }) => tourStepOf(text)?.kind === 'closing');
+}
+
+/**
+ * The one thing the tour may say unasked in a When: the text of the step that
+ * the log tells was posted, in the chat of the tour, once per posting. A
+ * posting that ended the tour was of its closing message.
+ */
+export function tourPostingsIn({
+    tour,
+    tourBefore,
+    log,
+}: Pick<Happened, 'tour' | 'tourBefore' | 'log'>): {
+    /** Whether this is such a posting; each one is taken once. */
+    take: (message: { chatId: string; text?: string }) => boolean;
+} {
+    const chatId = tour?.chatId ?? tourBefore?.chatId;
+    const posted =
+        tour === undefined ? tourSteps.at(-1) : tour.posted === 1 ? tourStep(tour.step) : undefined;
+    let left = log
+        .map((line) => JSON.parse(line) as Record<string, string>)
+        .filter(
+            ({ event, outcome, workspace }) =>
+                event === 'tour' &&
+                outcome === 'posted' &&
+                workspace === `telegram:${String(chatId)}`,
+        ).length;
+    return {
+        take: (message) => {
+            const isPosting =
+                left > 0 &&
+                chatId !== undefined &&
+                message.chatId === chatId &&
+                message.text !== undefined &&
+                message.text === posted?.text(fakeBot.username);
+            left -= isPosting ? 1 : 0;
+            return isPosting;
+        },
+    };
+}
+
+/** What the bot sent besides the texts of the tour, counted per chat. */
+export const replying: Observation = (happened) =>
+    sending({
+        ...happened,
+        sent: happened.sent.filter(({ text }) => tourStepOf(text) === undefined),
+    });
+
+/** A step of the tour, which comes after everything else the bot had to say. */
+export const postingTourStep: Observation = (happened) =>
+    tourStepsIn(happened).map(({ chatId, text, step }) => {
+        assert.equal(happened.sent.at(-1)?.text, text, 'the step is not the last thing said');
+        assert.deepEqual(
+            [happened.tour?.chatId, happened.tour?.step, happened.tour?.posted],
+            [chatId, step.number, 1],
+        );
+        return `the bot sends the tour step on ${step.title} to ${chatName(chatId)}`;
+    });
+
+export const explainingStep: Observation = (happened) =>
+    tourStepsIn(happened)
+        .filter(({ text }) => /^Try it: .+$/m.test(text) && /^Expect: .+$/m.test(text))
+        .map(() => 'the step says what to write and what to expect');
+
+export const explainingLeaving: Observation = (happened) =>
+    tourStepsIn(happened)
+        .filter(({ text }) => text.includes('/demo next') && text.includes('/demo stop'))
+        .map(() => 'the step says how to skip it and how to end the tour');
+
+/** No model was given anything, to read or to write, here or elsewhere. */
+export const askingNoModel: Observation = ({ asks, modelUses, requestedHosts, commands }) =>
+    asks.length === 0 &&
+    modelUses.length === 0 &&
+    !requestedHosts.includes(modelHost) &&
+    commands.every((command) => command !== 'claude' && command !== 'codex')
+        ? ['no model is asked']
+        : [];
+
+export const closingTour: Observation = (happened) =>
+    closingIn(happened).map(({ chatId, text }) => {
+        assert.equal(happened.sent.at(-1)?.text, text, 'the closing message is not the last');
+        return `the bot sends the closing message of the tour to ${chatName(chatId)}`;
+    });
+
+const needingSetup = [
+    'calendar',
+    'email',
+    'morning brief',
+    'web search',
+    'history import',
+    'profiles',
+    'model',
+];
+
+/** The sentence on what needs setup names each of them. */
+export const namingSetup: Observation = (happened) =>
+    closingIn(happened)
+        .filter(({ text }) => {
+            const sentence = text.split('\n').find((line) => line.includes('need setup')) ?? '';
+            return needingSetup.every((name) => sentence.includes(name));
+        })
+        .map(
+            () =>
+                'the closing message names calendar, email, morning brief, web search, history import, profiles and model choice as needing setup',
+        );
+
+/** The tour is where it was, with its step still shown and waited for. */
+export const stayingAtStep: Observation = ({ tour, tourBefore }) =>
+    tour?.posted === 1 && JSON.stringify(tour) === JSON.stringify(tourBefore)
+        ? [`the tour stays at the step on ${tourStep(tour.step).title}`]
+        : [];
+
+export const endingTour: Observation = ({ tour, tourBefore }) =>
+    tour === undefined && tourBefore !== undefined ? ['the tour is over'] : [];
+
+export const sayingTourOver: Observation = ({ sent }) =>
+    sent
+        .filter(({ text }) => tourStepOf(text) === undefined && text.includes('The tour is over'))
+        .map(() => 'the reply says the tour is over');
+
+/** The code refused the person, and each reply says who alone may do it. */
+export const refusingTour: Observation = ({ decisions, sent }) => {
+    const isRefused = decisions.some(
+        ({ person, capability, granted }) =>
+            capability === 'manage permissions' && !granted && person.role !== 'owner',
+    );
+    return isRefused
+        ? sent
+              .filter(({ text }) => text.includes('Only the owner can'))
+              .map(() => 'the reply says only the owner can do that')
+        : [];
+};
+
+/**
+ * The reply was made without anything of that chat: no record of it was read,
+ * and what only it holds is not in the words.
+ */
+export function notKnowing(topic: string, held: string, chat: FakeChat): Observation {
+    const other = `telegram:${String(chat.id)}:`;
+    return ({ memoryCalls, sent }) => {
+        const replies = sent.filter(
+            ({ chatId, text }) => chatId !== String(chat.id) && tourStepOf(text) === undefined,
+        );
+        return replies.length > 0 &&
+            replies.every(({ text }) => !text.includes(held)) &&
+            memoryCalls.every(
+                (call) => call.chat !== other && call.returned.every((from) => from !== other),
+            )
+            ? [`the reply does not know ${topic} of ${chatName(String(chat.id))}`]
+            : [];
+    };
+}
+
+export const sendingFiles: Observation = ({ files }) => {
+    const places = [...new Set(files.map(({ chatId }) => chatName(chatId)))].join(', ');
+    return files.length === 0
+        ? []
+        : [`the bot sends ${String(files.length)} ${files.length === 1 ? 'file' : 'files'} to ${places}`];
+};
+
+export const lackingGroup: Observation = ({ terminal }) =>
+    terminal?.stderr.includes('no group to hold the tour in') === true
+        ? ['the terminal says there is no group to hold the tour in']
+        : [];
+
+export const failingCommand: Observation = ({ terminal }) =>
+    terminal !== undefined && terminal.exitCode !== 0 ? ['the command fails'] : [];
+
+export const startingNoTour: Observation = ({ tour, tourBefore }) =>
+    tour === undefined && tourBefore === undefined ? ['no tour is started'] : [];
+
 /**
  * Drives the real assistant modules for the stories (ADR-0009 §13). The store
  * is a real SQLite file in a temporary folder; Telegram, the model, and the
@@ -1048,6 +1263,10 @@ export class AssistantWorld {
     readonly #clock = new FakeClock(`${today}T09:20:00.000Z`);
     /** Chats where somebody pinged the bot since the last step began. */
     #pinged = new Set<string>();
+    /** Holds the lock of the data folder, as a running assistant does. */
+    #instance: Instance | undefined;
+    /** What the command of this step said in the terminal. */
+    #terminal: TerminalRun | undefined;
     #assistant: AssistantDeps;
 
     constructor() {
@@ -1521,6 +1740,34 @@ export class AssistantWorld {
         assert.equal(this.#telegram.sent.at(-1)?.chatId, String(chat.id));
     }
 
+    /** The data folder looks as it does while an assistant serves it. */
+    assistantIsRunning(): void {
+        this.#instance = claimInstance(this.#store);
+        assert.ok(this.#instance !== undefined);
+    }
+
+    hasNoGroup(): void {
+        assert.deepEqual(this.#assistant.chats.list(), []);
+    }
+
+    /** A tour runs in the chat, and the bot has shown this step of it and no later one. */
+    async tourIsAt(name: TourStepName, chat: FakeChat): Promise<void> {
+        const workspace = { channel: 'telegram', chatId: String(chat.id) } as const;
+        const tours = createTourStore(this.#store, this.#clock);
+        const step = tourStepNamed(name);
+        tours.start(workspace);
+        for (let passed = 1; passed < step.number; passed += 1) {
+            assert.ok(tours.skip(workspace) !== undefined);
+        }
+        await this.#runs();
+        assert.equal(this.#telegram.sent.at(-1)?.chatId, workspace.chatId);
+        assert.equal(this.#telegram.sent.at(-1)?.text, step.text(fakeBot.username));
+        assert.deepEqual(
+            { ...this.#tour() },
+            { chatId: workspace.chatId, step: step.number, posted: 1 },
+        );
+    }
+
     // ---- Moves, to be used inside `when` ----
 
     writes(chat: FakeChat, person: FakeSender, text: string): void {
@@ -1551,6 +1798,41 @@ export class AssistantWorld {
     repliesToBot(chat: FakeChat, person: FakeSender, text: string): void {
         this.#pinged.add(String(chat.id));
         this.#telegram.replyToBot(chat, person, text);
+    }
+
+    /** Sends a command that names the bot, as a group needs it: `/demo@bot next`. */
+    sendsCommand(chat: FakeChat, person: FakeSender, text: string): void {
+        this.#pinged.add(String(chat.id));
+        const [command = '', ...rest] = text.split(' ');
+        const named = `${command}@${fakeBot.username}`;
+        this.#telegram.message(chat, person, {
+            text: [named, ...rest].join(' '),
+            entities: [{ type: 'bot_command', offset: 0, length: named.length }],
+        });
+    }
+
+    /** Runs the real command against the data folder of this world. */
+    async startsTourFromTerminal(): Promise<void> {
+        const said = { stdout: '', stderr: '' };
+        const exitCode = await startTour(
+            this.#root,
+            {
+                stdout: (text) => {
+                    said.stdout += text;
+                },
+                stderr: (text) => {
+                    said.stderr += text;
+                },
+            },
+            {
+                environment: {
+                    [setting.dataRoot]: this.#store,
+                    [setting.telegramOwner]: String(people.owner.id),
+                },
+                stdin: () => '',
+            },
+        );
+        this.#terminal = { exitCode, ...said };
     }
 
     sendsVoice(chat: FakeChat, person: FakeSender, words: string): void {
@@ -1607,7 +1889,10 @@ export class AssistantWorld {
     // ---- When ----
 
     /** One When: the move, everything the assistant does about it, the lines. */
-    async when(move: () => void, ...observations: Observation[]): Promise<void> {
+    async when(
+        move: () => void | Promise<void>,
+        ...observations: Observation[]
+    ): Promise<void> {
         await this.steps.during(async () => {
             const before = {
                 rows: new Map(this.#rows().map((row) => [row.id, JSON.stringify(row)])),
@@ -1635,9 +1920,11 @@ export class AssistantWorld {
                 profiles: this.#profileRows(),
                 profileReads: this.#profileReads.length,
                 trustedChats: await this.#trustedChats(),
+                tour: this.#tour(),
             };
             this.#pinged = new Set();
-            move();
+            this.#terminal = undefined;
+            await move();
             await this.#runs();
             const rows = this.#rows();
             const now = new Map(rows.map((row) => [row.id, JSON.stringify(row)]));
@@ -1684,16 +1971,22 @@ export class AssistantWorld {
                 profileReads: this.#profileReads.slice(before.profileReads),
                 trustedChats: await this.#trustedChats(),
                 trustedChatsBefore: before.trustedChats,
+                tour: this.#tour(),
+                tourBefore: before.tour,
+                terminal: this.#terminal,
             };
             // Holds for every story, whether or not it speaks about sending.
             const reminded = turned('delivered', happened).map(({ chatId }) => chatId);
             const isBriefDue = happened.brief?.lastDate !== before.brief?.lastDate;
-            for (const { chatId } of [
+            const tourPostings = tourPostingsIn(happened);
+            for (const message of [
                 ...happened.sent,
                 ...happened.files,
                 ...happened.images,
             ]) {
+                const { chatId } = message;
                 const isExpected =
+                    tourPostings.take(message) ||
                     this.#pinged.has(chatId) ||
                     reminded.includes(chatId) ||
                     (isBriefDue && chatId === String(people.owner.id));
@@ -1703,6 +1996,13 @@ export class AssistantWorld {
                 this.steps.note(...observe(happened));
             }
         });
+    }
+
+    #tour(): TourRow | undefined {
+        const [tour] = this.#read<TourRow>(
+            'SELECT chat_id AS chatId, step, posted FROM demo_tours',
+        );
+        return tour === undefined ? undefined : { ...tour };
     }
 
     async #runs(): Promise<void> {
@@ -1841,6 +2141,7 @@ export class AssistantWorld {
     }
 
     close(): void {
+        this.#instance?.release();
         this.#holder?.close();
         rmSync(this.#root, { recursive: true, force: true });
     }

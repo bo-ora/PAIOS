@@ -8,6 +8,7 @@ import {
   cancelChatReminders,
   moveChatReminders,
 } from "../scheduler/reminders.js";
+import { endChatTour, moveChatTour } from "../tour/tours.js";
 import type { Workspace } from "./messaging.js";
 
 /**
@@ -21,11 +22,22 @@ export interface ChatRegistry {
   isActive(workspace: Workspace): boolean;
   activate(workspace: Workspace): void;
   /**
-   * Forgets the owner's activation and choice of a model, and cancels the
-   * reminders of the chat; a listed chat stays active.
+   * The chats the owner put the bot in, the one activated last first. A chat
+   * that is active only because the settings list it is not among them.
+   */
+  list(): ActiveChat[];
+  /**
+   * Forgets the owner's activation and choice of a model, cancels the
+   * reminders of the chat, and ends a tour held there; a listed chat stays
+   * active.
    */
   deactivate(workspace: Workspace): void;
-  /** Moves an active chat, its memory, and its reminders to a new id, all or none. */
+  /**
+   * Moves an active chat, its memory, its reminders, and a tour held there to a
+   * new id, all or none. The chat keeps the time at which the owner put the bot
+   * there; a chat that is active only because the settings list it gets no
+   * activation by moving.
+   */
   migrate(workspace: Workspace, newChatId: string): void;
   /** The model the owner chose for the chat, if any. */
   modelOf(workspace: Workspace): MainModel | undefined;
@@ -34,6 +46,12 @@ export interface ChatRegistry {
     workspace: Workspace,
     model: MainModel,
   ): void;
+}
+
+export interface ActiveChat {
+  channel: string;
+  chatId: string;
+  activatedAt: string;
 }
 
 const insertChat = `
@@ -77,10 +95,22 @@ export function createChatRegistry(
       );
     },
 
+    list: () =>
+      withDatabase(
+        (database) =>
+          database
+            .prepare(`
+              SELECT channel, chat_id AS chatId, activated_at AS activatedAt
+              FROM chats ORDER BY activated_at DESC, chat_id DESC
+            `)
+            .all() as unknown as ActiveChat[],
+      ),
+
     deactivate({ channel, chatId }) {
       withDatabase((database) => {
         // First, so that a failure leaves the rest for the next try.
         cancelChatReminders(database, channel, chatId);
+        endChatTour(database, channel, chatId);
         database.prepare(deleteModel).run(channel, chatId);
         database.prepare(deleteChat).run(channel, chatId);
       });
@@ -95,6 +125,17 @@ export function createChatRegistry(
         database.exec("BEGIN IMMEDIATE");
         try {
           database
+            .prepare(`
+              INSERT INTO chats (channel, chat_id, activated_at)
+              SELECT channel, ?, activated_at FROM chats
+              WHERE channel = ? AND chat_id = ?
+              ON CONFLICT DO NOTHING
+            `)
+            .run(newChatId, channel, chatId);
+          // A chat that is only listed in the settings has no row to copy. The
+          // list holds its old id, so the new one is written down, as before,
+          // or the bot would stop listening there.
+          database
             .prepare(insertChat)
             .run(channel, newChatId, new Date().toISOString());
           database.prepare(deleteChat).run(channel, chatId);
@@ -105,6 +146,7 @@ export function createChatRegistry(
             .run(newChatId, channel, chatId);
           moveChatMessages(database, channel, chatId, newChatId);
           moveChatReminders(database, channel, chatId, newChatId);
+          moveChatTour(database, channel, chatId, newChatId);
           database.exec("COMMIT");
         } catch (error) {
           database.exec("ROLLBACK");

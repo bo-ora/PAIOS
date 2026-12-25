@@ -38,6 +38,12 @@ export interface AssistantRequestRow {
   createdAt: string;
   /** Present once worked out; only sending is left then. */
   reply?: StoredReply;
+  /**
+   * What came of the work that made the reply, kept with it: a reply sent
+   * later says the same of its request. Absent when an older version saved
+   * the reply.
+   */
+  outcome?: string;
   /** The file, if there is one, is the first part. */
   sentParts: number;
 }
@@ -55,7 +61,8 @@ export interface RequestQueue {
   /** Lanes with work waiting, the longest waiting first. */
   lanes(): string[];
   next(lane: string): AssistantRequestRow | undefined;
-  saveReply(id: string, reply: StoredReply): void;
+  /** `outcome` is what came of the work, before anything was sent. */
+  saveReply(id: string, reply: StoredReply, outcome: string): void;
   saveSentParts(id: string, count: number): void;
   finish(id: string): void;
   /** Waiting requests answer in the chat's new id. */
@@ -110,6 +117,14 @@ const selectWaiting = `
          created_at AS createdAt
   FROM assistant_requests WHERE finished_at IS NULL
 `;
+
+/** A reply as it waits on the disk, with what came of the work. */
+type SavedReply = StoredReply & { outcome?: string };
+
+function toReply(json: string): Pick<AssistantRequestRow, "reply" | "outcome"> {
+  const { outcome, ...reply } = JSON.parse(json) as SavedReply;
+  return { reply, ...(typeof outcome === "string" ? { outcome } : {}) };
+}
 
 /** The columns say where the chat is now; the stored work may be older. */
 function toWork(row: Row): RequestWork {
@@ -213,17 +228,16 @@ export function createRequestQueue(dataRoot: string): RequestQueue {
             work: toWork(row),
             createdAt: row.createdAt,
             sentParts: row.sentParts,
-            ...(row.reply === null
-              ? {}
-              : { reply: JSON.parse(row.reply) as StoredReply }),
+            ...(row.reply === null ? {} : toReply(row.reply)),
           };
     },
 
-    saveReply(id, reply) {
+    saveReply(id, reply, outcome) {
+      const saved: SavedReply = { ...reply, outcome };
       withDatabase((database) =>
         database
           .prepare("UPDATE assistant_requests SET reply_json = ? WHERE id = ?")
-          .run(JSON.stringify(reply), id),
+          .run(JSON.stringify(saved), id),
       );
     },
 

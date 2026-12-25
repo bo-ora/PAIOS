@@ -24,6 +24,8 @@ export type Intent =
   | { kind: "permissions"; person?: string }
   /** Shows the model that serves the chat, or changes it. */
   | { kind: "model"; choice?: string }
+  /** The guided tour: starts it, skips its current step, or ends it. */
+  | { kind: "demo"; action: "start" | "next" | "stop" }
   | { kind: "help" };
 
 function recallSourceTypes(text: string): KnowledgeSourceType[] {
@@ -73,6 +75,8 @@ const searchRequest =
   /\b(search|find|look (in|through))\b.*\b(chats?|memory|notes?|messages?|history)\b|(?<!\p{L})(знайди|пошукай|шукай|покажи)(?!\p{L}).*(?<!\p{L})(чат|пам['’]ят|нотат|повідомлен)/iu;
 
 const explicitAsk = /^(\/ask |\?)/;
+/** The tour's commands, and nothing else that begins like them. */
+const tourCommand = /^\/demo(?: +(next|stop))?$/;
 
 function isQuestion(text: string): boolean {
   return (
@@ -128,6 +132,13 @@ export function parseIntent(message: InboundMessage): Intent {
   }
   if (text === "/ask") {
     return { kind: "help" };
+  }
+  const tour = tourCommand.exec(text);
+  if (tour !== null) {
+    return {
+      kind: "demo",
+      action: tour[1] === "next" || tour[1] === "stop" ? tour[1] : "start",
+    };
   }
 
   if (text.startsWith("/show ")) {

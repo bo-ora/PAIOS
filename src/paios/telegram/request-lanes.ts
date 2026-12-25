@@ -45,6 +45,13 @@ export function createRequestLanes(options: {
   /** Throws only when the request is to be tried again later. */
   work: (request: AssistantRequestRow) => Promise<Finding>;
   serves: (lane: string) => boolean;
+  /**
+   * Hears of every request that was finished, with what came of it: `handled`
+   * only when the work was done and its whole reply was sent, also when the
+   * reply was worked out before a restart or a failed sending. The request is
+   * off the queue by then.
+   */
+  finished?: (row: AssistantRequestRow, outcome: string) => void | Promise<void>;
   log: Log;
   retry: RetryOptions;
 }): RequestLanes {
@@ -120,7 +127,9 @@ export function createRequestLanes(options: {
 
   async function handle(row: AssistantRequestRow): Promise<void> {
     let { reply } = row;
-    let outcome = "handled";
+    // A reply that waited was saved with what came of its work: sending it
+    // now must not turn a failure into something handled.
+    let outcome = row.outcome ?? "handled";
     let reason: string | undefined;
     if (reply === undefined) {
       ({ outcome, reply, reason } = {
@@ -130,7 +139,7 @@ export function createRequestLanes(options: {
       });
       if (reply !== undefined) {
         // Written down first: sending again must not mean answering again.
-        queue.saveReply(row.id, reply);
+        queue.saveReply(row.id, reply, outcome);
       }
     }
     if (reply !== undefined) {
@@ -141,6 +150,16 @@ export function createRequestLanes(options: {
     queue.finish(row.id);
     reported.delete(row.id);
     report(row, outcome, reason);
+    try {
+      await options.finished?.(row, outcome);
+    } catch (error) {
+      // The request is done; whoever listens must not make it look undone.
+      log({
+        event: "requests",
+        outcome: "error",
+        reason: failureReason(error),
+      });
+    }
     // The work may have left more work for another lane.
     wake();
   }

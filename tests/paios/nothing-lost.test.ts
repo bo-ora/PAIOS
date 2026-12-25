@@ -308,6 +308,7 @@ test("messages wait in the spool while the store is locked, then are stored in o
     "requests waiting",
     ...Array<string>(3).fill("message queued"),
     "reminders waiting",
+    "tours waiting",
     "profile waiting",
     "brief waiting",
   ]);

@@ -242,6 +242,27 @@ const profilesSchema = `
   ) STRICT;
 `;
 
+/**
+ * The guided tour: one row while a tour runs, none otherwise. `posted` tells
+ * whether the text of the current step was sent. `awaited` and `counted` are
+ * JSON lists that name messages; no text of a message or of a step is kept.
+ * `step` is a place in the list of steps, which the code alone knows: a row
+ * whose place that list does not have is removed when it is read, which ends
+ * the tour.
+ */
+const demoToursSchema = `
+  CREATE TABLE IF NOT EXISTS demo_tours (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    channel TEXT NOT NULL CHECK (channel <> ''),
+    chat_id TEXT NOT NULL CHECK (chat_id <> ''),
+    step INTEGER NOT NULL CHECK (step >= 1),
+    posted INTEGER NOT NULL DEFAULT 0 CHECK (posted IN (0, 1)),
+    changed_at TEXT NOT NULL,
+    awaited TEXT NOT NULL DEFAULT '[]',
+    counted TEXT NOT NULL DEFAULT '[]'
+  ) STRICT;
+`;
+
 const currentSchema = [
   recordsSchema,
   processingAttemptsSchema,
@@ -253,6 +274,7 @@ const currentSchema = [
   remindersSchema,
   briefSchema,
   profilesSchema,
+  demoToursSchema,
 ].join("\n");
 
 const migrateVersionOne = `

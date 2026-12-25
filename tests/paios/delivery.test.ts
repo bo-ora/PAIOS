@@ -265,7 +265,7 @@ test("a finished request is not taken twice and keeps none of the message", () =
   const queue = createRequestQueue(root);
   queue.add(work("1"));
   const request = queue.next("telegram:-500")!;
-  queue.saveReply(request.id, { text: "secret answer" });
+  queue.saveReply(request.id, { text: "secret answer" }, "handled");
   queue.finish(request.id);
   queue.add(work("1"));
   assert.equal(queue.next("telegram:-500"), undefined);
@@ -280,7 +280,11 @@ test("a request remembers its reply and how much of it was sent", () => {
   const queue = createRequestQueue(root);
   queue.add(work("1"));
   const { id } = queue.next("telegram:-500")!;
-  queue.saveReply(id, { text: "long answer", actions: [{ label: "View", payload: "view:x" }] });
+  queue.saveReply(
+    id,
+    { text: "long answer", actions: [{ label: "View", payload: "view:x" }] },
+    "error",
+  );
   queue.saveSentParts(id, 2);
   const request = createRequestQueue(root).next("telegram:-500");
   assert.deepEqual(request?.reply, {
@@ -288,6 +292,18 @@ test("a request remembers its reply and how much of it was sent", () => {
     actions: [{ label: "View", payload: "view:x" }],
   });
   assert.equal(request.sentParts, 2);
+  // What came of the work waits with the reply, and is no part of it.
+  assert.equal(request.outcome, "error");
+
+  // A reply that an older version saved says nothing of it.
+  const { database, close } = openKnowledgeDatabase(root);
+  database
+    .prepare("UPDATE assistant_requests SET reply_json = ? WHERE id = ?")
+    .run(JSON.stringify({ text: "an old answer" }), id);
+  close();
+  const old = createRequestQueue(root).next("telegram:-500");
+  assert.deepEqual(old?.reply, { text: "an old answer" });
+  assert.equal(old.outcome, undefined);
 });
 
 test("waiting requests follow a chat to its new id", () => {

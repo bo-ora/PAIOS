@@ -170,6 +170,17 @@ function chatTypeOf(chat: RawChat): InboundMessage["chatType"] {
   return chat.type === "private" ? "private" : "shared";
 }
 
+/**
+ * Whether a stored chat is a Telegram group. Telegram gives groups,
+ * supergroups and channels negative ids; a private chat has the id of the
+ * person. Only this adapter knows that: others ask here.
+ */
+export function isTelegramGroup<
+  Chat extends { channel: string; chatId: string },
+>(chat: Chat): chat is Chat & { channel: "telegram" } {
+  return chat.channel === "telegram" && /^-\d+$/.test(chat.chatId);
+}
+
 /** The part of a text that names the bot, or null when nothing does. */
 function namingSpan(
   text: string,
@@ -580,6 +591,8 @@ export function createTelegramProvider(
     maxReplyLength: maxMessageLength,
     // A bot token is the bot's user id, a colon, and the secret.
     botId: token.split(":", 1)[0] ?? "",
+
+    botName: async () => (await botIdentity()).username,
 
     async poll(timeoutSeconds, signal): Promise<InboundUpdate[]> {
       const offset = options.cursorStore.read();

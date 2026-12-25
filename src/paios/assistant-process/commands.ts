@@ -4,13 +4,22 @@ import { relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { type CliContext, type CliIo, resolvedFetch } from "../cli-context.js";
+import {
+  isStorageFailure,
+  storageFailureReason,
+} from "../knowledge/storage-failure.js";
+import { setting } from "../settings.js";
 import type { AssistantPart } from "../telegram/assistant.js";
+import { createChatRegistry } from "../telegram/chat-registry.js";
 import { resolveSynthesisConfig } from "../telegram/config.js";
 import {
   collectTelegramDiagnostics,
   isModelPulled,
   probeLocalModels,
 } from "../telegram/doctor.js";
+import { isTelegramGroup } from "../telegram/telegram-provider.js";
+import { lastTourStep, shownTourSteps } from "../tour/steps.js";
+import { chooseTourChat, createTourStore } from "../tour/tours.js";
 import { assistantDataRoot, collectMachineDiagnostics } from "./checks.js";
 import {
   type AssistantState,
@@ -249,4 +258,95 @@ export async function reportAssistantStatus(
     ].join("\n"),
   );
   return !isSilent && isWell(state) && hasModel ? 0 : 1;
+}
+
+/** The running assistant looks for a step to post this often. */
+const tourArrivesWithin = "within about 10 seconds";
+
+/** A store that is busy or away is said in words; the owner tries again. */
+function withStore(io: CliIo, use: () => number): number {
+  try {
+    return use();
+  } catch (error) {
+    if (!isStorageFailure(error)) {
+      throw error;
+    }
+    io.stderr(
+      `The knowledge store cannot be used now: ${storageFailureReason(error)}. Nothing was changed; run this again.\n`,
+    );
+    return 1;
+  }
+}
+
+/**
+ * Starts the guided tour in the group the owner put the bot in last. It only
+ * writes the tour down: the running assistant posts the first step, so without
+ * one nothing would follow and nothing is started.
+ */
+export function startTour(
+  root: string,
+  io: CliIo,
+  context: CliContext,
+): Promise<number> {
+  const dataRoot = assistantDataRoot(root, context.environment);
+  if (!isAssistantRunning(dataRoot)) {
+    io.stderr(
+      "The assistant is not running, so nobody would post the tour. Run './paios assistant start', then this again.\n",
+    );
+    return Promise.resolve(1);
+  }
+  if ((context.environment[setting.telegramOwner]?.trim() ?? "") === "") {
+    io.stderr(
+      `${setting.telegramOwner} is not set, and the tour is for the owner alone. Set it in the settings file, restart the assistant, then run this again.\n`,
+    );
+    return Promise.resolve(1);
+  }
+  return Promise.resolve(
+    withStore(io, () => {
+      const chat = chooseTourChat(
+        createChatRegistry(dataRoot).list(),
+        isTelegramGroup,
+      );
+      if (chat === undefined) {
+        io.stderr(
+          `There is no group to hold the tour in. Add the bot to a group yourself, or mention it there once, then run this again. A group that is only listed in ${setting.telegramAllowlist} does not count.\n`,
+        );
+        return 1;
+      }
+      const { outcome, tour } = createTourStore(dataRoot).start(chat);
+      // Past the last shown step only the closing message is left to come.
+      const reposted =
+        tour.step >= lastTourStep
+          ? `A tour is already running in the chat ${chat.chatId}, and all its steps are done. Its closing message arrives there ${tourArrivesWithin}, and the tour ends with it.`
+          : `A tour is already running in the chat ${chat.chatId}, at step ${String(tour.step)} of ${String(shownTourSteps)}. That step arrives there again ${tourArrivesWithin}.`;
+      const said = {
+        started: `The tour is started in the chat ${chat.chatId}. Its first step arrives there ${tourArrivesWithin}.`,
+        reposted,
+        moved: `The tour is moved to the chat ${chat.chatId} and begins anew. Its first step arrives there ${tourArrivesWithin}.`,
+      }[outcome];
+      io.stdout(
+        `${said}\nTo end it: ./paios assistant demo stop, or /demo stop in a chat with the bot.\n`,
+      );
+      return 0;
+    }),
+  );
+}
+
+/** Ends the guided tour, whether or not the assistant is running. */
+export function stopTour(
+  root: string,
+  io: CliIo,
+  context: CliContext,
+): Promise<number> {
+  const dataRoot = assistantDataRoot(root, context.environment);
+  return Promise.resolve(
+    withStore(io, () => {
+      io.stdout(
+        createTourStore(dataRoot).end()
+          ? "The tour is ended. The bot is a silent observer again.\n"
+          : "No tour is running.\n",
+      );
+      return 0;
+    }),
+  );
 }

@@ -159,6 +159,8 @@ export interface MessagingProvider {
   readonly maxReplyLength: number;
   /** The sender id of the bot's own messages, where the service has one. */
   readonly botId?: string;
+  /** The name by which the bot is mentioned, without the "@"; asks the service. */
+  botName?(): Promise<string>;
   /** Updates not acknowledged yet, oldest first. A signal ends the waiting. */
   poll(timeoutSeconds: number, signal?: AbortSignal): Promise<InboundUpdate[]>;
   sendReply(reply: OutboundReply): Promise<void>;

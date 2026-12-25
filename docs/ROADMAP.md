@@ -13,8 +13,9 @@ visual projection of the phase table. If they disagree, the table wins.
 - Current phase: **Phase 9 — Telegram Family Assistant**, pulled ahead of
   Phases 4–8 at the owner's direction on 2026-12-24. It extends the Phase 2–3
   assistant. Requirements: `docs/requirements/telegram-assistant-goal.md`.
-- State: **in-progress** — the build is complete since 2026-12-25: all 77
-  scenarios in `tests/assistant/` pass. The phase stays `in-progress` until the
+- State: **in-progress** — the build is complete since 2026-12-25: all 84
+  scenarios in `tests/assistant/` pass, the seven of the guided tour, added
+  at the owner's request on 2026-12-25, among them. The phase stays `in-progress` until the
   owner has done the live checks listed in
   `docs/plans/telegram-assistant-build.md`, because no real Telegram, model, or
   Google account was used in the build.

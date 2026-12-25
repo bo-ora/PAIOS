@@ -33,7 +33,9 @@ dependencies are `done`. Section numbers (§) refer to ADR-0009.
 | 16 | Settings, secrets, autostart | 3 | 15 | `done` |
 | 17 | Final audit and clean install | 1 | all | `done` |
 
-The scenarios add up to 77, the whole of `tests/assistant/`.
+The scenarios add up to 77. The guided tour, built on 2026-12-25 outside the
+chunks at the owner's request, adds 7 more, so `tests/assistant/` holds 84. Its
+plan is `docs/plans/2026-12-25-guided-tour-plan.md`.
 
 The loop stops as soon as no scenario is tagged `@wip` and the
 checks pass. Chunk 17 therefore keeps the last tag until its audit is
@@ -333,8 +335,8 @@ chunk adds its checks here with exact steps.
 
 | Check | From chunk | Status |
 | --- | --- | --- |
-| Back up the knowledge store before the first start on schema version 5: stop the assistant and copy the data directory, as in `HOW_TO_USE.md`, "Back up before the first start of this version" | 1 | owed |
-| Set `TELEGRAM_OWNER_ID` in `.local/secrets.env`, run `./paios telegram doctor`, and see "Owner: configured" | 1 | owed |
+| Back up the knowledge store before the first start on schema version 5: stop the assistant and copy the data directory, as in `HOW_TO_USE.md`, "Back up before the first start of this version" | 1 | not needed (2026-12-25): this machine held no knowledge store before the first start |
+| Set `TELEGRAM_OWNER_ID` in `.local/secrets.env`, run `./paios telegram doctor`, and see "Owner: configured" | 1 | passed 2026-12-25 |
 | With the bot running and Ollama available: capture a note in one allowed chat, send `/show <id>` from another, and see "Record not found"; ask about a terminal note in the owner's private chat and get an answer | 1 | owed |
 | Turn group privacy off in @BotFather, add the bot to a test group, and write one message without a mention: no reply. Then mention the bot with a question about that message and get one answer in the group | 2 | owed |
 | Let another person add the bot to a group of theirs, and see the bot leave | 2 | owed |
@@ -393,6 +395,15 @@ chunk adds its checks here with exact steps.
 | When you move the bot, follow "Move to another machine", and ask on the new machine about an old message. On Linux, see that `autostart on` works: the build ran on a Mac only | 17 | owed |
 | Forward a message with a request, such as "remind me tomorrow at 9", to the bot in the private chat, and see that it only stores it | 17 | owed |
 | Turn the network off, send the bot a document, and turn the network on after some minutes: the document is stored and confirmed once | 17 | owed |
+| Guided tour, script 1 of `docs/plans/2026-12-25-guided-tour-plan.md`: run `./paios assistant demo`, or send `/demo@your_bot` in the group, and follow the first four steps. Each next step comes by itself after your action and the bot's answer | tour | owed |
+| Guided tour, script 2: restart the assistant in the middle of the tour and see no repeated step, then follow the rest to the closing message. Afterwards an ordinary sentence gets no reply | tour | owed |
+| Guided tour, script 3: start with `/demo@your_bot`, skip with `/demo next` as a reply and as `/demo@your_bot next`, end with `./paios assistant demo stop`. Report it if the second form of skipping is not read | tour | owed |
+
+First start on this machine, 2026-12-25: Ollama came from the official app,
+because Homebrew offers no built package for this Intel Mac; `./paios assistant
+start` ended with `ready` and `status` showed every part well. Telegram did not
+deliver the event of the bot being added to a group while it was off, so the
+owner has to address the bot once in that group.
 
 ## Decisions
 
