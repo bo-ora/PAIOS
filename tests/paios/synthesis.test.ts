@@ -11,6 +11,7 @@ import {
 } from "../../src/paios/synthesis/provider.js";
 import type { FetchLike } from "../../src/paios/http-fetch.js";
 import { createOllamaProvider } from "../../src/paios/synthesis/ollama-provider.js";
+import { textBody } from "./telegram-fakes.js";
 
 function record(recordId: string, text: string): RetrievedRecord {
   return { recordId, title: null, sourceReference: `sources/${recordId}`, text };
@@ -93,6 +94,30 @@ test("buildSynthesisPrompt tells the model the source text is the readable conte
   // text-grounded answer, so the question shown to the model is neutralized.
   assert.doesNotMatch(prompt.user, /voice note|audio/i);
   assert.match(prompt.user, /\bnote\b/i);
+});
+
+test("both prompts show who wrote a message and when", () => {
+  const said = { ...record("r1", "four nights"), author: "Wife", sentOn: "2026-11-05" };
+  const heading = /r1.*Wife, 2026-11-05\nfour nights/;
+  assert.match(buildSynthesisPrompt({ question: "q", records: [said] }).user, heading);
+  assert.match(buildSummaryPrompt({ records: [said] }).user, heading);
+});
+
+test("ollama provider fixes the context window, so that nothing is cut unseen", async () => {
+  const bodies: string[] = [];
+  const { fetch } = fakeChatFetch("ok");
+  const provider = createOllamaProvider({
+    config: synthesisConfig,
+    fetch: (url, init) => {
+      bodies.push(textBody(init));
+      return fetch(url, init);
+    },
+  });
+  await provider.summarize({ records: [record("r1", "x")] });
+  const { options } = JSON.parse(bodies[0] ?? "{}") as {
+    options: { num_ctx?: number };
+  };
+  assert.equal(options.num_ctx, 8192);
 });
 
 test("extractCitations returns supplied ids in record order, ignoring unknown", () => {

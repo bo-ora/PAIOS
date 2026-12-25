@@ -12,12 +12,14 @@ agent orchestration, and additional personal workflows.
 
 ## Project Status
 
-PAIOS has completed **Phase 0 — Development Operating System** and is
-implementing **Phase 1 — Local Knowledge Loop**. The repository-local TypeScript
-CLI reports project state and provides durable note/document capture with
-deterministic lexical search.
+PAIOS is a private assistant in Telegram. It remembers each chat apart, answers with
+sources, keeps reminders and a morning brief, and makes compact reports, by default with
+a model on your own machine. To run it, follow
+[Set up a new machine](HOW_TO_USE.md#set-up-a-new-machine). Phases 0 to 3 are completed;
+Phase 9, the family assistant, waits for its live checks.
 
 - [Roadmap and current phase](docs/ROADMAP.md)
+- [Interactive roadmap](docs/roadmap.html): open it in a browser
 - [Technical debt register](docs/TECH_DEBT.md)
 - [Initial vision and requirements](docs/requirements/INITIAL.md)
 - [Approved Phase 0 requirements](docs/requirements/phase-0-development-operating-system.md)
@@ -58,7 +60,7 @@ Read the current repository state in human or JSON form:
 ./paios status --json
 ```
 
-The command is read-only, offline, and has no runtime npm dependencies. It
+The command is read-only and works offline. It
 derives status directly from Git and repository Markdown.
 
 ## Local Knowledge CLI

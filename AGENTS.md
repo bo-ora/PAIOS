@@ -32,6 +32,9 @@ under `docs/sessions/` are evidence only. Promote stable findings rather than
 treating transcripts as project truth. Keep raw Codex events under
 `.local/paios-sessions/`; never commit them.
 
+When project state changes, update `docs/ROADMAP.md` and `docs/roadmap.html`
+together; repository validation fails if they disagree.
+
 Before changing any Codex skill, plugin, agent, hook, command, prompt, or
 description, follow `evals/codex/README.md`: run the unchanged scenario, record
 RED, make the smallest change, and rerun the identical scenario for GREEN. If

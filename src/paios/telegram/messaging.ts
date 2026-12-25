@@ -38,19 +38,66 @@ export interface InboundCallback {
   callbackId: string;
 }
 
+/** A person whom a text names in a way that carries their id. */
+export interface PersonMention {
+  id: string;
+  /** The words of the text that name them. */
+  text: string;
+}
+
 export interface InboundMessage {
   provider: "telegram";
   messageId: string;
   workspace: Workspace;
+  /** `shared` is every chat with more than one person in it. */
+  chatType: "private" | "shared";
   senderId: string;
+  /** For display only: anyone can choose any name. */
+  senderName?: string;
   kind: MessageKind;
+  /** The text as written, or the caption of an attachment. */
   text?: string;
+  /**
+   * The message is for the bot: a private chat, a mention, a reply to the bot,
+   * a command that names it, or a tapped button. Nothing else gets a reply.
+   */
+  addressed: boolean;
+  /** The text without the bot's name, when the text names the bot. */
+  prompt?: string;
+  /** Whom the text names, the bot apart. */
+  mentions?: PersonMention[];
+  /** The person who wrote the message that this one replies to. */
+  repliedToId?: string;
+  /** A new version of a message delivered earlier. */
+  edited?: boolean;
+  /** Written by somebody else, or at another time, and passed on. */
+  forwarded?: boolean;
   attachment?: InboundAttachment;
   callback?: InboundCallback;
   timestamp: string;
-  /** Provider delivery cursor; acknowledged only after durable processing. */
+  /** Provider delivery cursor; acknowledged once stored or spooled. */
   cursor: string;
 }
+
+/** The bot itself joined or left a shared chat. */
+export interface MembershipChange {
+  kind: "membership";
+  change: "added" | "removed";
+  workspace: Workspace;
+  /** Who made the change. */
+  actorId: string;
+  cursor: string;
+}
+
+/** The provider gave a chat a new id; the old one will not be used again. */
+export interface ChatMigration {
+  kind: "migration";
+  workspace: Workspace;
+  newChatId: string;
+  cursor: string;
+}
+
+export type InboundUpdate = InboundMessage | MembershipChange | ChatMigration;
 
 /** An inline action button rendered on a reply (ADR-0008). */
 export interface RecordAction {
@@ -67,11 +114,64 @@ export interface OutboundReply {
   actions?: RecordAction[];
 }
 
+/** A file with text content. Whole and in memory, as the bot made it. */
+export interface TextFile {
+  name: string;
+  mediaType: string;
+  content: string;
+}
+
+/** A picture that the chat shows by itself. */
+export interface ImageFile {
+  name: string;
+  mediaType: "image/png";
+  /** The bytes as text, as a reply waits on the disk as JSON. */
+  base64: string;
+}
+
+export type ReplyFile = TextFile | ImageFile;
+
+export interface OutboundFile {
+  workspace: Workspace;
+  file: ReplyFile;
+}
+
+/** A call to the provider that it refused or could not serve. */
+export class DeliveryError extends Error {
+  /** False when the same call will be refused again. */
+  readonly retryable: boolean;
+  /** How long the provider asked to be left alone. */
+  readonly retryAfterSeconds: number | undefined;
+
+  constructor(
+    message: string,
+    details: { retryable: boolean; retryAfterSeconds?: number },
+  ) {
+    super(message);
+    this.retryable = details.retryable;
+    this.retryAfterSeconds = details.retryAfterSeconds;
+  }
+}
+
+/** A refusal throws a DeliveryError; a lost connection throws anything. */
 export interface MessagingProvider {
-  poll(timeoutSeconds: number): Promise<InboundMessage[]>;
+  /** The longest text `sendReply` takes. */
+  readonly maxReplyLength: number;
+  /** The sender id of the bot's own messages, where the service has one. */
+  readonly botId?: string;
+  /** The name by which the bot is mentioned, without the "@"; asks the service. */
+  botName?(): Promise<string>;
+  /** Updates not acknowledged yet, oldest first. A signal ends the waiting. */
+  poll(timeoutSeconds: number, signal?: AbortSignal): Promise<InboundUpdate[]>;
   sendReply(reply: OutboundReply): Promise<void>;
+  sendFile(file: OutboundFile): Promise<void>;
   downloadAttachment(attachment: InboundAttachment): Promise<Uint8Array>;
   acknowledge(cursor: string): Promise<void>;
+  leaveChat(workspace: Workspace): Promise<void>;
+  /** How many are in a group now, the bot included. */
+  memberCount(workspace: Workspace): Promise<number>;
+  /** Whether a person is in a group now. */
+  isMember(workspace: Workspace, userId: string): Promise<boolean>;
   /** Acknowledge a tapped inline button so the client stops its spinner. */
   answerCallback?(callbackId: string): Promise<void>;
 }

@@ -7,6 +7,8 @@
   },
   "include": [
     "src/**/*.ts",
-    "tests/paios/**/*.ts"
+    "tests/paios/**/*.ts",
+    "tests/assistant/**/*.ts",
+    "tests/support/**/*.ts"
   ]
 }

@@ -22,8 +22,11 @@ export function createFileCursorStore(dataRoot: string): CursorStore {
       }
     },
     write(cursor: string): void {
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, `${JSON.stringify({ offset: cursor })}\n`, "utf8");
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      writeFileSync(file, `${JSON.stringify({ offset: cursor })}\n`, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
     },
   };
 }

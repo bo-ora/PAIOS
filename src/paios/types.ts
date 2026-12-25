@@ -64,7 +64,8 @@ export type KnowledgeSourceType =
   | "note"
   | "managed-file"
   | "indexed-file"
-  | "audio";
+  | "audio"
+  | "message";
 
 export type KnowledgeProcessingState = "pending" | "ready" | "failed";
 

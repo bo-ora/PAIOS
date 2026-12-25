@@ -3,12 +3,33 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import {
+  switchAutostartOff,
+  switchAutostartOn,
+} from "./assistant-process/autostart.js";
+import { collectMachineDiagnostics } from "./assistant-process/checks.js";
+import {
+  reportAssistantStatus,
+  startAssistant,
+  startTour,
+  stopAssistant,
+  stopTour,
+} from "./assistant-process/commands.js";
+import { serveAssistant } from "./assistant-process/serve.js";
+import {
+  settingsFile,
+  SettingsFileError,
+  withSettingsFile,
+} from "./assistant-process/settings-loader.js";
+import { type CliContext, type CliIo, resolvedFetch } from "./cli-context.js";
 import { formatHuman } from "./format.js";
 import {
   knowledgeUsage,
   parseKnowledgeCommand,
   type KnowledgeCommand,
 } from "./knowledge/commands.js";
+import { ConnectorError } from "./connector-error.js";
+import { GoogleSignInError, signInToGoogle } from "./google/auth.js";
 import {
   createKnowledgeBackup,
   KnowledgeBackupError,
@@ -19,7 +40,6 @@ import { processAudioRecord } from "./knowledge/audio-processing.js";
 import {
   assertPrivateRepositoryPath,
   KnowledgeConfigurationError,
-  knowledgeDataRootEnvironment,
   resolveAudioToolConfiguration,
   resolveKnowledgeDataRoot,
 } from "./knowledge/config.js";
@@ -36,34 +56,19 @@ import {
 } from "./knowledge/records.js";
 import { indexRepository } from "./knowledge/repository-index.js";
 import { assertKnowledgeRuntime } from "./knowledge/runtime.js";
+import { setting } from "./settings.js";
+import { storeSetting } from "./settings-file.js";
 import { collectStatus } from "./status.js";
-import type { FetchLike } from "./http-fetch.js";
-import {
-  resolveSynthesisConfig,
-  resolveTelegramConfig,
-  TelegramConfigError,
-} from "./telegram/config.js";
+import { stopOnSignals } from "./stop-signal.js";
+import { resolveGoogleConfig } from "./telegram/config.js";
 import { collectTelegramDiagnostics } from "./telegram/doctor.js";
-import { createFileCursorStore } from "./telegram/cursor-store.js";
-import { createTelegramProvider } from "./telegram/telegram-provider.js";
-import { createOllamaProvider } from "./synthesis/ollama-provider.js";
-import { runAssistant, type AssistantDeps } from "./telegram/assistant.js";
-import { createDialogueStore } from "./telegram/dialogue.js";
+import { spooledCount, spoolFolder } from "./telegram/spool.js";
 import type {
   KnowledgeRecord,
   KnowledgeSearchResult,
 } from "./types.js";
 
-export interface CliIo {
-  stdout: (text: string) => void;
-  stderr: (text: string) => void;
-}
-
-export interface CliContext {
-  environment: Readonly<Record<string, string | undefined>>;
-  stdin: () => string;
-  fetch?: FetchLike;
-}
+export type { CliContext, CliIo } from "./cli-context.js";
 
 const statusUsage = "Usage: ./paios status [--json]\n";
 const generalUsage = `${statusUsage}${knowledgeUsage}`;
@@ -136,17 +141,13 @@ function dataRootFor(
   root: string,
   context: CliContext,
 ): string {
+  const environmentDataRoot = context.environment[setting.dataRoot];
   const dataRoot = resolveKnowledgeDataRoot({
     repositoryRoot: root,
     ...(command.dataRoot === undefined
       ? {}
       : { commandDataRoot: command.dataRoot }),
-    ...(context.environment[knowledgeDataRootEnvironment] === undefined
-      ? {}
-      : {
-          environmentDataRoot:
-            context.environment[knowledgeDataRootEnvironment],
-        }),
+    ...(environmentDataRoot === undefined ? {} : { environmentDataRoot }),
   });
   assertPrivateRepositoryPath(root, dataRoot, "Knowledge data root");
   return dataRoot;
@@ -364,40 +365,94 @@ const telegramUsage = `Usage:
   ./paios telegram serve
 `;
 
-function resolvedFetch(context: CliContext): FetchLike {
-  return context.fetch ?? globalThis.fetch;
+const assistantUsage = `Usage:
+  ./paios assistant start
+  ./paios assistant stop
+  ./paios assistant status
+  ./paios assistant autostart on|off
+  ./paios assistant demo          the bot leads the owner through a tour in the group
+  ./paios assistant demo stop     ends the tour
+  ./paios assistant serve
+  ./paios assistant google-login
+`;
+
+/** Connects the owner's Google calendar and email; the owner runs it at the machine. */
+async function runGoogleSignIn(
+  root: string,
+  io: CliIo,
+  context: CliContext,
+): Promise<number> {
+  const { client } = resolveGoogleConfig(context.environment);
+  if (client === undefined) {
+    io.stderr(
+      `Set ${setting.googleClientId} and ${setting.googleClientSecret} first; docs/operations/credentials.md tells how to get them.\n`,
+    );
+    return 2;
+  }
+  const path = join(root, settingsFile);
+  try {
+    // Before the sign-in, so that no token is made that cannot be kept safe.
+    assertPrivateRepositoryPath(root, path, "The settings file");
+    const token = await signInToGoogle({
+      client,
+      fetch: resolvedFetch(context),
+      show: (address) => {
+        io.stdout(
+          `Open this address in a browser on this machine and allow access to the calendar and to reading email:\n\n${address}\n\nWaiting for up to ten minutes.\n`,
+        );
+      },
+      signal: context.signal,
+    });
+    storeSetting(path, setting.googleRefreshToken, token);
+  } catch (error) {
+    if (error instanceof KnowledgeConfigurationError) {
+      io.stderr(`${error.message}\n`);
+      return 2;
+    }
+    if (error instanceof GoogleSignInError || error instanceof ConnectorError) {
+      io.stderr(`${error.message}\n`);
+      return 1;
+    }
+    throw error;
+  }
+  io.stdout(
+    `Signed in. The token is in ${settingsFile}. If the assistant is running, restart it: ./paios assistant stop, then ./paios assistant start.\n`,
+  );
+  return 0;
 }
 
-function audioOptionsIfReady(
+const assistantCommands: Readonly<
+  Record<
+    string,
+    (root: string, io: CliIo, context: CliContext) => Promise<number>
+  >
+> = {
+  start: startAssistant,
+  stop: stopAssistant,
+  status: reportAssistantStatus,
+  "autostart on": switchAutostartOn,
+  "autostart off": switchAutostartOff,
+  demo: startTour,
+  "demo stop": stopTour,
+  serve: serveAssistant,
+  "google-login": runGoogleSignIn,
+};
+
+async function runAssistantCommand(
+  args: string[],
   root: string,
+  io: CliIo,
   context: CliContext,
-  dataRoot: string,
-): AssistantDeps["audio"] {
-  const configuration = resolveAudioToolConfiguration(
-    root,
-    context.environment,
-  );
-  const diagnostics = collectAudioDiagnostics(configuration);
-  if (
-    !diagnostics.ready ||
-    diagnostics.whisperCli.version === null ||
-    configuration.whisperModelPath === null
-  ) {
-    return undefined;
+): Promise<number> {
+  const name = args.join(" ");
+  const command = Object.hasOwn(assistantCommands, name)
+    ? assistantCommands[name]
+    : undefined;
+  if (command === undefined) {
+    io.stderr(assistantUsage);
+    return 2;
   }
-  const temporaryRoot = join(dataRoot, "temporary");
-  return {
-    normalizer: {
-      ffmpegCommand: configuration.ffmpeg.command,
-      temporaryRoot,
-    },
-    transcriber: {
-      whisperCommand: configuration.whisperCli.command,
-      whisperVersion: diagnostics.whisperCli.version,
-      modelPath: configuration.whisperModelPath,
-      temporaryRoot,
-    },
-  };
+  return command(root, io, context);
 }
 
 async function runTelegram(
@@ -412,6 +467,7 @@ async function runTelegram(
     const diagnostics = await collectTelegramDiagnostics(
       context.environment,
       resolvedFetch(context),
+      await collectMachineDiagnostics(root, context.environment),
     );
     io.stdout(
       ["PAIOS Telegram diagnostics", ...diagnostics.summary, ""].join("\n"),
@@ -419,55 +475,8 @@ async function runTelegram(
     return diagnostics.ready ? 0 : 1;
   }
 
-  if (subcommand === "serve") {
-    let telegramConfig;
-    try {
-      telegramConfig = resolveTelegramConfig(context.environment);
-    } catch (error) {
-      if (error instanceof TelegramConfigError) {
-        io.stderr(`${error.message}\n`);
-        return 2;
-      }
-      throw error;
-    }
-    const synthesisConfig = resolveSynthesisConfig(context.environment);
-    const dataRoot = resolveKnowledgeDataRoot({
-      repositoryRoot: root,
-      ...(context.environment[knowledgeDataRootEnvironment] === undefined
-        ? {}
-        : {
-            environmentDataRoot:
-              context.environment[knowledgeDataRootEnvironment],
-          }),
-    });
-    assertPrivateRepositoryPath(root, dataRoot, "Knowledge data root");
-    const fetchImpl = resolvedFetch(context);
-    const audio = audioOptionsIfReady(root, context, dataRoot);
-    const deps: AssistantDeps = {
-      dataRoot,
-      tempRoot: join(dataRoot, "temporary"),
-      provider: createTelegramProvider({
-        config: telegramConfig,
-        cursorStore: createFileCursorStore(dataRoot),
-        fetch: fetchImpl,
-      }),
-      synthesis: createOllamaProvider({
-        config: synthesisConfig,
-        fetch: fetchImpl,
-      }),
-      dialogue: createDialogueStore(),
-      ...(audio === undefined ? {} : { audio }),
-      log: (event) => {
-        io.stdout(
-          `telegram ${event.event} ${event.workspace} ${event.outcome}\n`,
-        );
-      },
-    };
-    io.stdout(
-      `PAIOS Telegram assistant serving ${telegramConfig.allowedChatIds.size} workspace(s) with model ${synthesisConfig.model} (grounded mode default; /assist for open conversation).\n`,
-    );
-    await runAssistant(deps);
-    return 0;
+  if (args.length === 1 && subcommand === "serve") {
+    return serveAssistant(root, io, context);
   }
 
   io.stderr(telegramUsage);
@@ -504,6 +513,9 @@ export async function runCli(
   if (args[0] === "telegram") {
     return runTelegram(args.slice(1), root, io, context);
   }
+  if (args[0] === "assistant") {
+    return runAssistantCommand(args.slice(1), root, io, context);
+  }
   if (
     args[0] !== "knowledge" ||
     (args[1] !== "backup" && args[1] !== "restore")
@@ -532,6 +544,12 @@ export async function runCli(
       io.stdout(
         `Created knowledge backup with ${result.fileCount} file(s).\nDestination: ${command.destination}\n`,
       );
+      const spooled = spooledCount(dataRoot);
+      if (spooled > 0) {
+        io.stderr(
+          `${spooled} message(s) that could not be stored yet are not in this backup. They are in ${spoolFolder(dataRoot)}.\n`,
+        );
+      }
       return 0;
     }
     assertPrivateRepositoryPath(
@@ -571,19 +589,57 @@ function repositoryRoot(): string {
   return result.stdout.trim();
 }
 
-export async function main(args: string[]): Promise<number> {
+export async function main(
+  args: string[],
+  /** What a test puts in place of the network. */
+  replaced: Pick<CliContext, "fetch"> = {},
+): Promise<number> {
   const io: CliIo = {
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
   };
+  let root: string;
   try {
-    return await runCli(args, repositoryRoot(), io, {
-      environment: process.env,
-      stdin: () => readFileSync(0, "utf8"),
-    });
+    root = repositoryRoot();
   } catch {
     io.stderr("Unable to locate the current Git repository.\n");
     return 2;
+  }
+  const isAssistantCommand = args[0] === "telegram" || args[0] === "assistant";
+  let environment: CliContext["environment"] = process.env;
+  try {
+    if (isAssistantCommand) {
+      environment = withSettingsFile(join(root, settingsFile), process.env);
+    }
+  } catch (error) {
+    if (error instanceof SettingsFileError) {
+      io.stderr(`${error.message}\n`);
+      return 2;
+    }
+    throw error;
+  }
+  // Other commands do not listen, so Ctrl+C ends them as usual.
+  const stop =
+    isAssistantCommand && args[1] === "serve" ? stopOnSignals() : undefined;
+  try {
+    return await runCli(args, root, io, {
+      ...replaced,
+      environment,
+      launch: { program: process.argv[1] ?? "", environment: process.env },
+      stdin: () => readFileSync(0, "utf8"),
+      ...(stop === undefined ? {} : { signal: stop.signal }),
+    });
+  } catch (error) {
+    if (error instanceof KnowledgeConfigurationError) {
+      io.stderr(`${error.message}\n`);
+      return 2;
+    }
+    io.stderr(
+      `Unable to complete the command (${error instanceof Error ? error.name : "unknown error"}).\n`,
+    );
+    return 2;
+  } finally {
+    stop?.release();
   }
 }
 

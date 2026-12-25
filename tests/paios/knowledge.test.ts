@@ -48,13 +48,9 @@ import {
 } from "../../src/paios/knowledge/commands.js";
 import {
   assertPrivateRepositoryPath,
-  ffmpegPathEnvironment,
-  knowledgeDataRootEnvironment,
   KnowledgeConfigurationError,
   resolveAudioToolConfiguration,
   resolveKnowledgeDataRoot,
-  whisperCliPathEnvironment,
-  whisperModelPathEnvironment,
 } from "../../src/paios/knowledge/config.js";
 import { ingestInbox } from "../../src/paios/knowledge/inbox.js";
 import {
@@ -76,6 +72,7 @@ import {
   recordProcessingAttempt,
 } from "../../src/paios/knowledge/processing-attempts.js";
 import { assertKnowledgeRuntime } from "../../src/paios/knowledge/runtime.js";
+import { setting } from "../../src/paios/settings.js";
 
 const temporaryRoots: string[] = [];
 
@@ -161,9 +158,9 @@ test("audio tool configuration resolves explicit paths and PATH fallbacks", () =
   });
   assert.deepEqual(
     resolveAudioToolConfiguration(root, {
-      [ffmpegPathEnvironment]: "tools/ffmpeg",
-      [whisperCliPathEnvironment]: "/opt/whisper-cli",
-      [whisperModelPathEnvironment]: "models/ggml-base.bin",
+      [setting.ffmpegPath]: "tools/ffmpeg",
+      [setting.whisperCliPath]: "/opt/whisper-cli",
+      [setting.whisperModelPath]: "models/ggml-base.bin",
     }),
     {
       ffmpeg: { command: join(root, "tools", "ffmpeg"), source: "configured" },
@@ -201,9 +198,9 @@ test("audio diagnostics validate configured executables and model without exposi
   assert.equal(
     runCli(["knowledge", "doctor"], root, captured.io, {
       environment: {
-        [ffmpegPathEnvironment]: ffmpeg,
-        [whisperCliPathEnvironment]: whisperCli,
-        [whisperModelPathEnvironment]: model,
+        [setting.ffmpegPath]: ffmpeg,
+        [setting.whisperCliPath]: whisperCli,
+        [setting.whisperModelPath]: model,
       },
       stdin: () => "",
     }),
@@ -225,9 +222,9 @@ test("audio diagnostics validate configured executables and model without exposi
 
   const diagnostics = collectAudioDiagnostics(
     resolveAudioToolConfiguration(root, {
-      [ffmpegPathEnvironment]: ffmpeg,
-      [whisperCliPathEnvironment]: whisperCli,
-      [whisperModelPathEnvironment]: model,
+      [setting.ffmpegPath]: ffmpeg,
+      [setting.whisperCliPath]: whisperCli,
+      [setting.whisperModelPath]: model,
     }),
   );
   assert.equal(diagnostics.ffmpeg.version, "ffmpeg version test-build");
@@ -245,8 +242,8 @@ test("audio diagnostics report every missing dependency with actionable configur
     runCli(["knowledge", "doctor"], root, captured.io, {
       environment: {
         PATH: "",
-        [ffmpegPathEnvironment]: join(root, "missing-ffmpeg"),
-        [whisperCliPathEnvironment]: join(root, "missing-whisper-cli"),
+        [setting.ffmpegPath]: join(root, "missing-ffmpeg"),
+        [setting.whisperCliPath]: join(root, "missing-whisper-cli"),
       },
       stdin: () => "",
     }),
@@ -273,9 +270,9 @@ test("audio diagnostics reject broken executables and invalid model files", () =
   assert.equal(
     runCli(["knowledge", "doctor"], root, captured.io, {
       environment: {
-        [ffmpegPathEnvironment]: brokenExecutable,
-        [whisperCliPathEnvironment]: brokenExecutable,
-        [whisperModelPathEnvironment]: modelDirectory,
+        [setting.ffmpegPath]: brokenExecutable,
+        [setting.whisperCliPath]: brokenExecutable,
+        [setting.whisperModelPath]: modelDirectory,
       },
       stdin: () => "",
     }),
@@ -436,7 +433,7 @@ test("CLI captures stdin note and shows it using configured data root", () => {
   const root = temporaryRoot();
   const dataRoot = join(root, "custom-data");
   const context: CliContext = {
-    environment: { [knowledgeDataRootEnvironment]: dataRoot },
+    environment: { [setting.dataRoot]: dataRoot },
     stdin: () => "captured from stdin\n",
   };
   const addCapture = capture();
@@ -1740,7 +1737,7 @@ test("schema version one data migrates without changing durable records", () => 
     const version = migrated
       .prepare("SELECT version FROM schema_metadata WHERE id = 1")
       .get() as { version: number };
-    assert.equal(version.version, 4);
+    assert.equal(version.version, 5);
   } finally {
     migrated.close();
   }
@@ -1906,9 +1903,9 @@ test("CLI transcribes configured audio and records resolved version metadata", (
       captured.io,
       {
         environment: {
-          [ffmpegPathEnvironment]: ffmpeg,
-          [whisperCliPathEnvironment]: whisperCli,
-          [whisperModelPathEnvironment]: model,
+          [setting.ffmpegPath]: ffmpeg,
+          [setting.whisperCliPath]: whisperCli,
+          [setting.whisperModelPath]: model,
         },
         stdin: () => "",
       },

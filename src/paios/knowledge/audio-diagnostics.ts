@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { basename } from "node:path";
 
+import { setting } from "../settings.js";
 import type { AudioToolConfiguration } from "./config.js";
 
 export type DiagnosticState = "ready" | "missing" | "error";
@@ -124,7 +125,7 @@ function diagnoseModel(path: string | null): DiagnosticResult {
     return {
       state: "missing",
       summary:
-        "No model is configured; set PAIOS_WHISPER_MODEL_PATH to a local GGML model.",
+        `No model is configured; set ${setting.whisperModelPath} to a local GGML model.`,
       version: null,
     };
   }
@@ -153,13 +154,13 @@ export function collectAudioDiagnostics(
     "FFmpeg",
     configuration.ffmpeg,
     ["-version"],
-    "PAIOS_FFMPEG_PATH",
+    setting.ffmpegPath,
   );
   const whisperCli = diagnoseExecutable(
     "whisper-cli",
     configuration.whisperCli,
     ["--version"],
-    "PAIOS_WHISPER_CLI_PATH",
+    setting.whisperCliPath,
   );
   const whisperModel = diagnoseModel(configuration.whisperModelPath);
 

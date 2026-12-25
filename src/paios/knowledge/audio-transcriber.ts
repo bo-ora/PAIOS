@@ -13,6 +13,8 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 
+import { setting } from "../settings.js";
+
 export type AudioTranscriptionFailure =
   | "invalid-input"
   | "invalid-model"
@@ -244,7 +246,7 @@ export function transcribeNormalizedAudio(
     if (code === "ENOENT") {
       throw new AudioTranscriptionError(
         "missing-executable",
-        "whisper-cli was not found; configure PAIOS_WHISPER_CLI_PATH or install it on PATH.",
+        `whisper-cli was not found; configure ${setting.whisperCliPath} or install it on PATH.`,
       );
     }
     if (code === "ETIMEDOUT") {

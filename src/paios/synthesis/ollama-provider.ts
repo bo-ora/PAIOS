@@ -1,25 +1,16 @@
 import type { FetchLike } from "../http-fetch.js";
 import type { SynthesisConfig } from "../telegram/config.js";
-import {
-  buildAssistPrompt,
-  buildSummaryPrompt,
-  buildSynthesisPrompt,
-  extractCitations,
-  type AnswerSynthesisProvider,
-  type ConverseRequest,
-  type ConverseResult,
-  type SummarizeRequest,
-  type SummarizeResult,
-  type SynthesisRequest,
-  type SynthesisResult,
-} from "./provider.js";
+import { ModelError } from "./model-error.js";
+import { createSynthesisProvider } from "./operations.js";
+import type { AnswerSynthesisProvider } from "./provider.js";
 
 /**
- * Local Ollama answer-synthesis adapter (ADR-0006). Uses the chat HTTP API via
- * the built-in fetch boundary; no runtime dependency. Personal content stays
- * local because the runtime is local. Errors never include the answer body,
- * retrieved content, or host secrets.
+ * Set on every request: the runtime's own default varies, and it cuts a longer
+ * prompt without saying so. `maxReadCharacters` in `telegram/ask.ts`
+ * is chosen to fit.
  */
+const contextWindowTokens = 8_192;
+
 export interface OllamaProviderOptions {
   config: SynthesisConfig;
   fetch: FetchLike;
@@ -35,74 +26,43 @@ function extractContent(payload: unknown): string {
   return "";
 }
 
+/**
+ * Local Ollama answer-synthesis adapter (ADR-0006). Uses the chat HTTP API via
+ * the built-in fetch boundary; no runtime dependency. Personal content stays
+ * local because the runtime is local. Errors never include the answer body,
+ * retrieved content, or host secrets.
+ */
 export function createOllamaProvider(
   options: OllamaProviderOptions,
 ): AnswerSynthesisProvider {
-  async function chat(
-    messages: { role: string; content: string }[],
-    failureLabel: string,
-  ): Promise<string> {
-    const response = await options.fetch(`${options.config.ollamaHost}/api/chat`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: options.config.model,
-        stream: false,
-        options: { temperature: 0.1 },
-        messages,
-      }),
-    });
-    if (!response.ok) {
-      throw new Error(
-        `${failureLabel}: model runtime returned status ${response.status}.`,
-      );
-    }
-    return extractContent(await response.json()).trim();
-  }
-
-  return {
-    async synthesize(request: SynthesisRequest): Promise<SynthesisResult> {
-      if (request.records.length === 0) {
-        return { outcome: "no-sources", answer: "", citedRecordIds: [] };
+  return createSynthesisProvider(
+    async ({ instructions, messages, schema }, failureLabel) => {
+      let status: number;
+      try {
+        const response = await options.fetch(
+          `${options.config.ollamaHost}/api/chat`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              model: options.config.model,
+              stream: false,
+              options: { temperature: 0.1, num_ctx: contextWindowTokens },
+              messages: [{ role: "system", content: instructions }, ...messages],
+              ...(schema === undefined ? {} : { format: schema }),
+            }),
+          },
+        );
+        if (response.ok) {
+          return extractContent(await response.json());
+        }
+        ({ status } = response);
+      } catch {
+        throw new ModelError(`${failureLabel}: the model runtime is unreachable.`);
       }
-      const prompt = buildSynthesisPrompt(request);
-      const answer = await chat(
-        [
-          { role: "system", content: prompt.system },
-          { role: "user", content: prompt.user },
-        ],
-        "Answer synthesis failed",
+      throw new ModelError(
+        `${failureLabel}: model runtime returned status ${status}.`,
       );
-      return {
-        outcome: answer.length === 0 ? "refused" : "answered",
-        answer,
-        citedRecordIds: extractCitations(answer, request.records),
-      };
     },
-
-    async summarize(request: SummarizeRequest): Promise<SummarizeResult> {
-      const recordIds = request.records.map((record) => record.recordId);
-      if (request.records.length === 0) {
-        return { summary: "", recordIds };
-      }
-      const prompt = buildSummaryPrompt(request);
-      const summary = await chat(
-        [
-          { role: "system", content: prompt.system },
-          { role: "user", content: prompt.user },
-        ],
-        "Summary failed",
-      );
-      return { summary, recordIds };
-    },
-
-    async converse(request: ConverseRequest): Promise<ConverseResult> {
-      const prompt = buildAssistPrompt(request);
-      const reply = await chat(
-        [{ role: "system", content: prompt.system }, ...prompt.messages],
-        "Assist conversation failed",
-      );
-      return { reply };
-    },
-  };
+  );
 }

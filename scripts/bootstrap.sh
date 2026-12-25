@@ -77,19 +77,22 @@ brew bundle --file="$ROOT/Brewfile"
 step "Ensuring Node.js $(cat "$ROOT/.nvmrc") via nvm"
 export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
 if [ -s "$NVM_DIR/nvm.sh" ]; then
+    # Without --no-use, nvm looks for the version of .nvmrc while it loads, and
+    # its failure on a new machine would end this script.
     # shellcheck disable=SC1091
-    . "$NVM_DIR/nvm.sh"
+    . "$NVM_DIR/nvm.sh" --no-use
     nvm install
     nvm use
-    info "Active Node: $(node --version)"
 else
     info "nvm not found at \$NVM_DIR ($NVM_DIR)."
-    info "Install nvm (https://github.com/nvm-sh/nvm) and re-run, or install"
-    info "Node $(cat "$ROOT/.nvmrc")+ another way (e.g. 'brew install node')."
-    if command -v node >/dev/null 2>&1; then
-        info "Current node on PATH: $(node --version)"
-    fi
 fi
+if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)' \
+    >/dev/null 2>&1; then
+    info "Node.js $(cat "$ROOT/.nvmrc") or newer is needed. Install nvm"
+    info "(https://github.com/nvm-sh/nvm), open a new terminal, and re-run this."
+    exit 1
+fi
+info "Active Node: $(node --version)"
 
 # --- 4. Reproducible project bootstrap --------------------------------------
 step "Installing pinned npm dependencies (npm ci)"
@@ -98,26 +101,10 @@ npm ci
 step "Building the PAIOS CLI"
 npm run build
 
-# --- 5. Phase 2 setup reminders (no secrets, no model download) --------------
-# Host tools (including ollama) are installed above via the Brewfile. The two
-# Phase 2 steps below are intentionally NOT automated here: they involve secrets
-# and a large model download, so they stay explicit and operator-driven.
-step "Phase 2 (Telegram Daily Assistant) follow-ups"
-if command -v ollama >/dev/null 2>&1; then
-    info "ollama present: $(ollama --version 2>/dev/null | head -1)"
-    info "Pull the Phase 2 model (exact model is in the Phase 2 ADR), e.g.:"
-    info "  ollama pull <model-from-adr>"
-else
-    info "ollama not on PATH yet (installed via Brewfile on a full run)."
-fi
-if [ ! -f "$ROOT/.local/secrets.env" ]; then
-    info "Create the local secrets store before running Phase 2:"
-    info "  cp .env.example .local/secrets.env && chmod 600 .local/secrets.env"
-    info "Fill in credentials per docs/operations/credentials.md."
-else
-    info "Local secrets store present: .local/secrets.env"
-fi
-
-# --- 6. Verify ---------------------------------------------------------------
+# --- 5. Verify ---------------------------------------------------------------
 step "Verifying environment (./lde.sh)"
 ./lde.sh
+
+# The model, the bot token, and the settings are the owner's to add.
+step "Next: open a new terminal and go on with step 2 of \"Set up a new machine\""
+info "in HOW_TO_USE.md."
