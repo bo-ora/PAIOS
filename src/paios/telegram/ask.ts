@@ -167,7 +167,7 @@ export interface SummarizeOutcome {
   recordIds: string[];
   /** The summarized records, oldest first. */
   citations: Citation[];
-  /** How many records of the period were left out, and of how many. */
+  /** How many of the selected records were left out, and of how many. */
   leftOut: number;
   total: number;
 }
@@ -175,15 +175,15 @@ export interface SummarizeOutcome {
 export const maxSummarizeSources = 5;
 
 /**
- * What a summary of a period may read. It fits the model's context window also
- * in Ukrainian, at about two characters per token, headings included.
+ * What a summary may read. It fits the model's context window also in
+ * Ukrainian, at about two characters per token, headings included.
  */
-export const maxPeriodCharacters = 10_000;
+export const maxSummaryCharacters = 10_000;
 const headingCharacters = 100;
 
 /** The newest records that fit, oldest first. */
 function withinBudget(records: ChatRecord[]): ChatRecord[] {
-  let room = maxPeriodCharacters;
+  let room = maxSummaryCharacters;
   return [...records]
     .reverse()
     .filter((record) => {
@@ -233,14 +233,12 @@ export async function summarizeRecords(
   timeZone = systemTimeZone(),
 ): Promise<SummarizeOutcome> {
   let selected: ChatRecord[];
-  let records: ChatRecord[];
   if ("range" in selector) {
     selected = chat.memory.between(
       chat.scope,
       selector.range,
       writtenTypes(selector.sourceTypes ?? []),
     );
-    records = withinBudget(selected);
   } else {
     const ids =
       "recordId" in selector
@@ -257,8 +255,8 @@ export async function summarizeRecords(
     selected = ids
       .map((id) => readyRecord(chat, id))
       .filter((record) => record !== null);
-    records = selected;
   }
+  const records = withinBudget(selected);
   const counts = {
     leftOut: selected.length - records.length,
     total: selected.length,

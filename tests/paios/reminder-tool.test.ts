@@ -214,6 +214,22 @@ test("what fits several reminders, none, or was not said cancels nothing", async
   assert.equal(texts().length, 2);
 });
 
+test("the only reminder is not cancelled in place of one that was named", async () => {
+  const { say, set, texts } = bench();
+  await set("book the hotel", "18:00");
+  const cancel = (words: string, what?: string): Promise<string> =>
+    say(words, { action: "cancel", ...(what === undefined ? {} : { what }) });
+  // The zone is Europe/Kyiv, but the reminder says nothing of the city.
+  assert.match(await cancel("cancel the Kyiv reminder", "Kyiv"), /no reminder/i);
+  assert.match(await cancel("cancel the dentist reminder"), /which one[^]*book the hotel/i);
+  assert.match(await cancel("cancel the dentist reminder", "reminder"), /which one/i);
+  assert.match(await cancel("скасуй нагадування про лікаря"), /which one/i);
+  assert.deepEqual(texts(), ["book the hotel"]);
+  assert.match(await cancel("Please cancel this reminder."), /cancelled.*book the hotel/i);
+  await set("book the hotel", "18:00");
+  assert.match(await cancel("скасуй це нагадування, будь ласка"), /cancelled.*book the hotel/i);
+});
+
 test("a reminder of another chat cannot be found or cancelled", async () => {
   const { say, set, texts } = bench();
   await set("wrap the secret gift", "19:00", friends);

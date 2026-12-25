@@ -8,6 +8,7 @@ import type { AssistantPart } from "../telegram/assistant.js";
 import { resolveSynthesisConfig } from "../telegram/config.js";
 import {
   collectTelegramDiagnostics,
+  isModelPulled,
   probeLocalModels,
 } from "../telegram/doctor.js";
 import { assistantDataRoot, collectMachineDiagnostics } from "./checks.js";
@@ -222,7 +223,7 @@ export async function reportAssistantStatus(
   const isSilent =
     state === undefined ||
     Date.now() - Date.parse(state.seenAt) > silentAfterMilliseconds;
-  const hasModel = models?.includes(synthesis.model) === true;
+  const hasModel = isModelPulled(models, synthesis.model);
   io.stdout(
     [
       isSilent

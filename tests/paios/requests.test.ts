@@ -280,6 +280,27 @@ test("a summary is made for the period the model read", async () => {
   assert.match(await say("що було вчора в чаті, коротко"), /no messages from yesterday/);
 });
 
+test("a statement that opens like a listing is kept as one, and found again", async () => {
+  const { root, deps, say } = bench(() => ({ request: "remember" }));
+  for (const text of ["My last day at work is 12 January", "Latest: the flight moved to 9:40"]) {
+    assert.match(await say(text, inPrivate), /Captured note/, text);
+    assert.deepEqual(stored(root).at(-1), { text, role: "statement" });
+  }
+  const own = ChatScope.of({ channel: "telegram", chatId: "100" });
+  assert.equal(deps.memory.search(own, '"january"').length, 1);
+});
+
+test("a summary of a topic is made from what was said on it, not from the last record", async () => {
+  const { synthesis, say } = bench((text) => ({
+    request: text.startsWith("summarize") ? "summarize" : "remember",
+  }));
+  await say("the hotel by the river costs 120");
+  await say("buy rice");
+  await say("summarize our hotel options");
+  assert.ok(synthesis.requests[0]?.records.some(({ text }) => text.includes("river")));
+  assert.equal(synthesis.requests[0]?.question, "summarize our hotel options");
+});
+
 test("a refused request reaches no tool and names what is missing", async () => {
   for (const [request, capability] of [
     ["email", "email"],

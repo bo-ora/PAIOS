@@ -497,6 +497,7 @@ export const admittingNothing: Observation = ({ memoryCalls, modelUses, sent }) 
     memoryCalls.some((call) => call.method === 'search') &&
     memoryCalls.every((call) => call.returned.length === 0) &&
     !modelUses.includes('writing') &&
+    sent.length > 0 &&
     sent.every(({ text }) => text.includes("couldn't find anything") && text.includes('this chat'))
         ? ['the reply states that the chat holds nothing on this']
         : [];
@@ -631,11 +632,24 @@ export const refusing: Observation = ({ decisions, sent }) =>
             return `the bot refuses: ${words} for the ${personName(person.id)}`;
         });
 
-/** A tool needs a grant; answering also reads memory and has the model write. */
-export const runningNoTool: Observation = ({ decisions, memoryCalls, modelUses }) =>
+/**
+ * A tool needs a grant, and shows in what it reaches: a service, a program, the
+ * web, the memory, or a model that writes. Only the local model read the words.
+ */
+export const runningNoTool: Observation = ({
+    decisions,
+    memoryCalls,
+    modelUses,
+    requestedHosts,
+    webSearches,
+    commands,
+}) =>
     decisions.every(({ granted }) => !granted) &&
     memoryCalls.every(({ method }) => ['save', 'setRole'].includes(method)) &&
-    !modelUses.includes('writing')
+    !modelUses.includes('writing') &&
+    requestedHosts.every((host) => host === modelHost) &&
+    webSearches.length === 0 &&
+    commands.length === 0
         ? ['no tool is run']
         : [];
 

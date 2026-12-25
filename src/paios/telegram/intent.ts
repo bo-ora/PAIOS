@@ -41,17 +41,26 @@ function recallSourceTypes(text: string): KnowledgeSourceType[] {
   return types;
 }
 
-// Recency/metadata recall (ADR-0008, Phase 3 A): anchored structural phrases so
-// ordinary notes are not hijacked. Content questions still reach `ask`/capture.
-const recencyPattern =
-  /^(\/recent|\/latest|latest|recent|my (recent|last)\b|what did i capture)\b/i;
+// Listings and summaries (ADR-0008, Phase 3 A and B), read as whole messages
+// only: "my last day at work is 12 January" is a statement, and "summarize our
+// hotel options" names a topic, so both are for the request interpreter.
+const recordKind =
+  "(?:(?:voice|audio)(?: (?:notes?|messages?|recordings?))?|notes?|recordings?|transcripts?|documents?|files?)";
+const listedPeriod = "(?:today|yesterday|this week|last week)";
+const recencyCommand = /^\/(recent|latest)\b/i;
+const recencyPhrase = new RegExp(
+  `^(?:(?:latest|recent|my (?:recent|last))(?: (?:${recordKind}|messages?|records?))?|what did i capture(?: ${listedPeriod})?)[.!?]*$`,
+  "i",
+);
+const summaryPhrase = new RegExp(
+  `^/?summari[sz]e(?: (?:this|that|it)|(?: (?:(?:the|my|our) )?(?:(?:recent|latest|last) )?${recordKind})?(?: (?:(?:from|of|for) )?${listedPeriod})?)[.!?]*$`,
+  "i",
+);
+const ukrainianSummary =
+  /^(підсумуй(те)?|((зроби|дай)(те)? )?підсумок)( (цей )?чат)?( за)? (сьогодні|вчора|учора|(цей|минулий) тиждень|(цього|минулого) тижня)[.!?]*$/iu;
 const voicePattern = /\b(voice|audio|recording|transcript)s?\b/i;
 const notePattern = /\bnotes?\b/i;
 const documentPattern = /\b(documents?|files?)\b/i;
-
-// Whole messages only: "підсумок за сьогодні: все купили" is a statement.
-const ukrainianSummary =
-  /^(підсумуй(те)?|((зроби|дай)(те)? )?підсумок)( [\p{L}'’]+){1,5}[.!?]*$/iu;
 
 // Guesses a question by its form, for as long as no model has read the message
 // (TD-009). A comma after an opening question word usually makes it a
@@ -128,32 +137,26 @@ export function parseIntent(message: InboundMessage): Intent {
       : { kind: "inspect", recordId };
   }
 
-  const period = findPeriod(text);
-  if (
-    period !== undefined &&
-    (/^\/?summari[sz]e\b/i.test(text) || ukrainianSummary.test(text))
-  ) {
+  if (summaryPhrase.test(text) || ukrainianSummary.test(text)) {
+    const period = findPeriod(text);
     const sourceTypes = recallSourceTypes(text);
-    return {
-      kind: "summarize",
-      recent: { ...(sourceTypes.length > 0 ? { sourceTypes } : {}), period },
+    const recent = {
+      ...(sourceTypes.length > 0 ? { sourceTypes } : {}),
+      ...(period === undefined ? {} : { period }),
     };
-  }
-  if (text === "/summarize" || /^summari[sz]e\b/i.test(text)) {
-    const sourceTypes = recallSourceTypes(text);
     return {
       kind: "summarize",
-      ...(sourceTypes.length > 0 ? { recent: { sourceTypes } } : {}),
+      ...(Object.keys(recent).length > 0 ? { recent } : {}),
     };
   }
   if (text.startsWith("/summarize ")) {
-    const recordId = text.slice("/summarize ".length).trim();
-    return recordId.length === 0
-      ? { kind: "summarize" }
-      : { kind: "summarize", recordId };
+    return {
+      kind: "summarize",
+      recordId: text.slice("/summarize ".length).trim(),
+    };
   }
 
-  if (recencyPattern.test(text)) {
+  if (recencyCommand.test(text) || recencyPhrase.test(text)) {
     const sourceTypes = recallSourceTypes(text);
     return {
       kind: "recall",

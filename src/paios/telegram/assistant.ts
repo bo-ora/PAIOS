@@ -922,13 +922,11 @@ async function runFreeText(
     return runReport(words, deps, speaker, chat);
   }
   return withPermission(deps.people, speaker, "ask", (grant) =>
-    request.kind === "summarize"
+    request.kind === "summarize" && request.period !== undefined
       ? summarize(
           grant,
           chat,
-          request.period === undefined
-            ? {}
-            : { recent: { period: request.period } },
+          { recent: { period: request.period } },
           message.timestamp,
         )
       : converse(grant, chat, words),
@@ -1340,7 +1338,7 @@ function assemble(given: AssistantDeps): Assistant {
         schedule: createBriefSchedule(deps.dataRoot),
         people: deps.people,
         sources: (workspace) => ({
-          chat: memoryFor(workspace, deps),
+          chat: { memory: deps.memory, scope: ChatScope.of(workspace) },
           workspace,
           reminders,
           synthesis: deps.models.providers[modelOf(workspace, deps)],

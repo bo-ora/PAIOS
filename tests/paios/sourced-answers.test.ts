@@ -19,7 +19,7 @@ import type {
 import {
   answerQuestion,
   formatAnswerReply,
-  maxPeriodCharacters,
+  maxSummaryCharacters,
 } from "../../src/paios/telegram/ask.js";
 import {
   processMessage,
@@ -277,7 +277,7 @@ test("a period without messages is reported without a model call", async () => {
 
 test("a summary that leaves messages out says how many", async () => {
   const { say, given, ask } = bench();
-  const long = "a".repeat(Math.floor(maxPeriodCharacters / 3));
+  const long = "a".repeat(Math.floor(maxSummaryCharacters / 3));
   for (let hour = 1; hour <= 4; hour++) {
     say(`${String(hour)} ${long}`, `2026-12-01T0${String(hour)}:00:00Z`);
   }
@@ -304,10 +304,30 @@ test("many short messages also count against the budget", async () => {
 
 test("a period with only one overlong message is not summarized in silence", async () => {
   const { say, given, ask } = bench();
-  say("a".repeat(maxPeriodCharacters + 1), "2026-12-01T09:00:00Z");
+  say("a".repeat(maxSummaryCharacters + 1), "2026-12-01T09:00:00Z");
   const reply = await ask("summarize today", "2026-12-01T10:00:00.000Z");
   assert.match(reply, /too long/);
   assert.equal(given.length, 0);
+});
+
+test("a single record that is too long is not summarized in silence", async () => {
+  const { say, given, ask } = bench();
+  const long = say("a".repeat(maxSummaryCharacters + 1), "2026-12-01T09:00:00Z");
+  const short = say("we fly at nine", "2026-12-01T09:10:00Z");
+  assert.match(await ask(`/summarize ${long}`, "2026-12-01T10:00:00.000Z"), /too long/);
+  assert.equal(given.length, 0);
+  assert.match(await ask(`/summarize ${short}`, "2026-12-01T10:00:00.000Z"), /^a summary/);
+});
+
+test("a summary of recent records says how many did not fit", async () => {
+  const { say, given, ask } = bench();
+  const long = "a".repeat(Math.floor(maxSummaryCharacters / 3));
+  for (let hour = 1; hour <= 4; hour++) {
+    say(`${String(hour)} ${long}`, `2026-12-01T0${String(hour)}:00:00Z`);
+  }
+  const reply = await ask("summarize my recent notes", "2026-12-01T10:00:00.000Z");
+  assert.deepEqual(given[0]?.map((record) => record.text[0]), ["3", "4"]);
+  assert.match(reply, /2 of 4 messages .*left out/);
 });
 
 test("a summary request may name a period, and nothing else changes", () => {

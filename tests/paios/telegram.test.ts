@@ -47,7 +47,10 @@ import {
   type AssistantDeps,
 } from "../../src/paios/telegram/assistant.js";
 import { createChatRegistry } from "../../src/paios/telegram/chat-registry.js";
-import { collectTelegramDiagnostics } from "../../src/paios/telegram/doctor.js";
+import {
+  collectTelegramDiagnostics,
+  type TelegramDoctorResult,
+} from "../../src/paios/telegram/doctor.js";
 import { createDialogueStore } from "../../src/paios/telegram/dialogue.js";
 import {
   ChatScope,
@@ -422,6 +425,35 @@ test("parseIntent recognises recency phrases as recall", () => {
     "/latest",
   ]) {
     assert.equal(parseIntent(textMessage(text)).kind, "recall", text);
+  }
+});
+
+test("only a whole listing or summary phrase is a fixed command", () => {
+  const kindOf = (text: string): string => parseIntent(textMessage(text)).kind;
+  for (const statement of [
+    "My last day at work is 12 January",
+    "Latest: the flight moved to 9:40",
+    "recent events made us change the plan",
+    "my recent notes are in the blue folder",
+    "summarize our hotel options",
+    "summarise what we said yesterday about the hotel",
+    "summarize the voice notes about today's trip",
+    "підсумок вчора був поганий",
+    "підсумуй варіанти готелю сьогодні",
+  ]) {
+    assert.equal(kindOf(statement), "capture", statement);
+  }
+  for (const text of ["Recent.", "my recent notes", "latest documents", "What did I capture?"]) {
+    assert.equal(kindOf(text), "recall", text);
+  }
+  for (const text of [
+    "Summarize this week.",
+    "summarise the latest transcript",
+    "summarize my notes",
+    "підсумуй цей тиждень",
+    "дай підсумок за минулий тиждень",
+  ]) {
+    assert.equal(kindOf(text), "summarize", text);
   }
 });
 
@@ -1233,6 +1265,28 @@ test("collectTelegramDiagnostics is not ready without a token or a pulled model"
 
   // No secret value leaks into the human-readable summary.
   assert.ok(noModel.summary.every((line) => !line.includes("123:abc")));
+});
+
+test("a local model named without a tag is the one Ollama lists as latest", async () => {
+  const diagnose = (model: string, ...pulled: string[]): Promise<TelegramDoctorResult> =>
+    collectTelegramDiagnostics(
+      {
+        TELEGRAM_BOT_TOKEN: "123:abc",
+        TELEGRAM_ALLOWED_CHAT_IDS: "100",
+        PAIOS_SYNTHESIS_MODEL: model,
+      },
+      scriptedFetch([
+        {
+          match: "/api/tags",
+          respond: () => jsonResponse({ models: pulled.map((name) => ({ name })) }),
+        },
+      ]).fetch,
+    );
+  assert.deepEqual((await diagnose("mistral", "mistral:latest")).problems, []);
+  assert.deepEqual((await diagnose("host:5000/me/own", "host:5000/me/own:latest")).problems, []);
+  // Another tag of the same model is another model.
+  assert.equal((await diagnose("mistral", "mistral:7b")).modelPresent, false);
+  assert.equal((await diagnose("mistral:7b", "mistral:latest")).modelPresent, false);
 });
 
 test("resolveTimeZone uses the setting, else the system zone, and refuses a wrong name", () => {

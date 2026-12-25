@@ -92,8 +92,14 @@ redacting configured absolute paths.
 ### Phase 2 Telegram assistant
 
 The bot reaches Telegram by long-polling (no public endpoint) and synthesises
-answers with a local Ollama model; no personal content leaves the machine
-(ADR-0005, ADR-0006). `HOW_TO_USE.md`, "Set up a new machine", has the setup in
+answers with a local Ollama model unless the owner chooses a subscription model
+for a chat (ADR-0005, ADR-0006, ADR-0009). With the local model no stored content
+goes to a model provider. With a subscription, the provider gets the messages
+addressed to the bot in that chat and the stored text needed to answer them. If it
+serves the owner's private chat, it also gets, once every morning for the brief, up
+to 40 messages of the last seven days from that chat: texts and transcripts,
+without requests, documents, terminal notes, or indexed files. A web search, when it
+is turned on, sends the words of the person who asks for it. `HOW_TO_USE.md`, "Set up a new machine", has the setup in
 order, from a clean machine to a running bot. The commands afterwards:
 
 ```bash

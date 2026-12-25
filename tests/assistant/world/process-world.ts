@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { ChatScope, createChatMemory } from '../../../src/paios/knowledge/chat-memory.js';
 import { addNote } from '../../../src/paios/knowledge/records.js';
+import { createReminderStore } from '../../../src/paios/scheduler/reminders.js';
 import { passedOnVariables, secretSettings, setting } from '../../../src/paios/settings.js';
 import { StepLog } from '../../support/step-log.js';
 import { environmentReads } from '../../paios/environment-reads.js';
@@ -247,6 +248,7 @@ export class ProcessWorld {
                 'knowledge store: open',
                 'local model service: reachable',
             ];
+            await this.#seesSchedulerDeliver();
             if (well.every((line) => lines.includes(line))) {
                 this.steps.note('every component is running');
             }
@@ -281,6 +283,7 @@ export class ProcessWorld {
             assert.equal(exitCode, 0, `${stderr}${this.#system.log}`);
             const { pid } = this.#system;
             assert.ok(pid !== undefined && isAlive(pid));
+            await this.#seesSchedulerDeliver();
             const told: [string, boolean, string][] = [
                 ['Environment check: passed', true, 'the environment check passes'],
                 [
@@ -383,6 +386,28 @@ export class ProcessWorld {
                 this.steps.note('the bot sends nothing');
             }
         });
+    }
+
+    /** A reminder that falls due while the system runs arrives, so the scheduler ticks. */
+    async #seesSchedulerDeliver(): Promise<void> {
+        const { sent } = this.#system.telegram.telegram;
+        const text = `call the bank ${randomText(8)}`;
+        createReminderStore(this.#system.dataRoot).add({
+            source: text,
+            workspace: { channel: 'telegram', chatId: String(chats.private.id) },
+            authorId: String(people.owner.id),
+            text,
+            dueAt: new Date().toISOString(),
+            timeZone: 'Europe/Kyiv',
+        });
+        await until(
+            () =>
+                sent.some(
+                    (message) =>
+                        message.chatId === String(chats.private.id) && message.text.includes(text),
+                ),
+            'the scheduler delivers a reminder',
+        );
     }
 
     #read<Row>(sql: string): Row[] {

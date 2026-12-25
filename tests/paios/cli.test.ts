@@ -1,6 +1,6 @@
 import * as assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { spawn, spawnSync } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import {
   copyFileSync,
   chmodSync,
@@ -34,6 +34,7 @@ import {
   type RepositoryFixture,
   writeFixtureFile,
 } from "./fixtures.js";
+import { until } from "./running-system.js";
 import { inboundFor, jsonResponse, textBody, textUpdate } from "./telegram-fakes.js";
 
 function tagsFetch(models: string[]): FetchLike {
@@ -252,8 +253,8 @@ test("wrapper fails clearly when compiled output is absent", () => {
 
 test("a wrong data folder is named, not reported as a missing Git repository", () => {
   const { root } = fixture();
-  const entry = fileURLToPath(new URL("../../src/paios/cli.js", import.meta.url));
-  // Refused before the assistant exists, so nothing is ever sent.
+  // Refused before the assistant exists, and this program can reach no service.
+  const entry = fileURLToPath(new URL("./loopback-cli.js", import.meta.url));
   const result = spawnSync(process.execPath, [entry, "telegram", "serve"], {
     cwd: root,
     encoding: "utf8",
@@ -687,19 +688,59 @@ test("telegram serve ends and says why when Telegram refuses the token", async (
   }
 });
 
-test("the first stop signal asks, and the second is left to the system", () => {
-  for (const name of ["SIGINT", "SIGTERM"]) {
+test("the first stop signal asks, and the second ends the process", () => {
+  for (const [first, second] of [["SIGINT", "SIGTERM"], ["SIGTERM", "SIGTERM"]] as const) {
     const source = new EventEmitter();
-    const { signal } = stopOnSignals(source);
+    let ends = 0;
+    const { signal } = stopOnSignals(source, () => {
+      ends += 1;
+    });
     assert.equal(signal.aborted, false);
-    source.emit(name);
+    source.emit(first);
     assert.equal(signal.aborted, true);
-    assert.equal(source.listenerCount("SIGINT"), 0);
-    assert.equal(source.listenerCount("SIGTERM"), 0);
+    assert.equal(ends, 0);
+    source.emit(second);
+    assert.equal(ends, 1);
   }
   const source = new EventEmitter();
   stopOnSignals(source).release();
   assert.deepEqual(source.eventNames(), []);
+});
+
+test("a second stop signal ends a blocked transcription at once, and not as a failure", async (t) => {
+  const stopSignal = new URL("../../src/paios/stop-signal.js", import.meta.url).href;
+  // A transcription blocks its thread in the same way.
+  const transcription = `
+    import { spawnSync } from "node:child_process";
+    const program = "console.log('blocked'); setTimeout(() => {}, 20_000)";
+    spawnSync(process.execPath, ["--eval", program], { stdio: ["ignore", 1, 2] });
+  `;
+  const program = `
+    import { Worker } from "node:worker_threads";
+    import { stopOnSignals } from ${JSON.stringify(stopSignal)};
+    stopOnSignals().signal.addEventListener("abort", () => console.log("asked"));
+    new Worker(${JSON.stringify(transcription)}, { eval: true });
+  `;
+  const child = spawn(process.execPath, ["--input-type=module", "--eval", program], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(() => {
+    child.kill("SIGKILL");
+    child.stdout.destroy();
+  });
+  let output = "";
+  child.stdout.setEncoding("utf8").on("data", (text: string) => {
+    output += text;
+  });
+  await until(() => output.includes("blocked"), "the transcription runs");
+  child.kill("SIGTERM");
+  await until(() => output.includes("asked"), "the first signal is heard");
+  assert.equal(child.exitCode, null);
+  const ended = once(child, "exit");
+  const secondAt = Date.now();
+  child.kill("SIGTERM");
+  assert.deepEqual(await ended, [0, null]);
+  assert.ok(Date.now() - secondAt < 10_000, "it waited for the transcription");
 });
 
 test("backup says which messages it does not contain", async () => {

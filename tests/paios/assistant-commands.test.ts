@@ -28,6 +28,7 @@ import { addNote } from "../../src/paios/knowledge/records.js";
 import { fakeToken } from "./fake-telegram.js";
 import { loopbackBotApi } from "./loopback.js";
 import { isAlive, RunningSystem, until } from "./running-system.js";
+import { jsonResponse } from "./telegram-fakes.js";
 
 async function openSystem(t: TestContext): Promise<RunningSystem> {
   const system = await RunningSystem.open();
@@ -332,6 +333,55 @@ describe("the assistant commands", () => {
     assert.equal((await system.run("stop")).exitCode, 0);
     await until(() => system.exitCodeOf(pid) !== null, "the process has ended");
     assert.equal(system.exitCodeOf(pid), 0);
+  });
+
+  test("a second stop is no failure to the login service either", async (t) => {
+    const system = await openSystem(t);
+    assert.equal((await system.run("autostart on")).exitCode, 0);
+    const [pid] = system.logIn();
+    await until(
+      async () => (await system.run("status")).exitCode === 0,
+      "the assistant is well",
+    );
+    system.model.held = new Promise(() => undefined);
+    addNote(system.dataRoot, { title: "Car", content: "the car plate is AA1234" });
+    system.telegram.telegram.message(
+      { id: 100, type: "private" },
+      { id: 100 },
+      { text: "/ask car plate" },
+    );
+    await until(() => system.model.answering === 1, "the model is at work");
+    const context = { environment: {}, stdin: () => "" };
+    const { io } = captureOutput();
+    assert.equal(
+      await stopAssistant(system.root, io, context, { stoppedWithin: 500 }),
+      1,
+    );
+    assert.equal(system.exitCodeOf(pid), null);
+    assert.equal((await system.run("stop")).exitCode, 0);
+    await until(() => pid !== undefined && !isAlive(pid), "the process has ended");
+    assert.equal(system.exitCodeOf(pid), 0);
+  });
+
+  test("the status finds a local model that is named without a tag", async (t) => {
+    const system = await openSystem(t);
+    const instance = claimInstance(system.dataRoot);
+    assert.ok(instance !== undefined);
+    t.after(() => {
+      instance.release();
+    });
+    for (const part of ["bot", "scheduler", "store"] as const) {
+      instance.report(part, true);
+    }
+    const { io, text } = captureOutput();
+    const exitCode = await reportAssistantStatus(system.root, io, {
+      environment: { PAIOS_SYNTHESIS_MODEL: "mistral" },
+      stdin: () => "",
+      fetch: () =>
+        Promise.resolve(jsonResponse({ models: [{ name: "mistral:latest" }] })),
+    });
+    assert.equal(exitCode, 0, text());
+    assert.doesNotMatch(text(), /not pulled/);
   });
 
   test("autostart refuses what a login would not know, and names no value", async (t) => {

@@ -12,6 +12,7 @@ import {
   type BriefSources,
 } from "../../src/paios/brief/sections.js";
 import { ConnectorError } from "../../src/paios/connector-error.js";
+import { addNote } from "../../src/paios/knowledge/records.js";
 import { ChatScope, createChatMemory, type ChatMemory } from "../../src/paios/knowledge/chat-memory.js";
 import type { LogEvent } from "../../src/paios/logging.js";
 import { createPeople, MissingGrantError } from "../../src/paios/people/people.js";
@@ -19,6 +20,8 @@ import { createReminderStore, type ReminderStore } from "../../src/paios/schedul
 import type { Scheduler } from "../../src/paios/scheduler/scheduler.js";
 import { ModelError } from "../../src/paios/synthesis/model-error.js";
 import type { StructureRequest } from "../../src/paios/synthesis/provider.js";
+import { runAssistantOnce } from "../../src/paios/telegram/assistant.js";
+import { createChatRegistry } from "../../src/paios/telegram/chat-registry.js";
 import {
   DeliveryError,
   type OutboundReply,
@@ -27,6 +30,8 @@ import {
 import { FakeCalendar } from "./calendar-contract.js";
 import { FakeClock } from "./clock-contract.js";
 import { FakeEmail } from "./email-contract.js";
+import { onlyLocal } from "./model-fakes.js";
+import { FakeAssistantProvider, fakeSynthesis } from "./telegram-fakes.js";
 
 const roots: string[] = [];
 after(() => {
@@ -436,4 +441,34 @@ test("only recent notes of the owner's private chat reach the model", async () =
   world.note("long ago", "2027-01-01T10:00:00.000Z");
   await briefOf(world);
   assert.deepEqual(world.asked, []);
+});
+
+test("the brief of the running assistant gives the model no note from the terminal", async () => {
+  const world = bench();
+  const now = Date.now();
+  const at = (hours: number): string => new Date(now + hours * 3_600_000).toISOString();
+  world.note("tomorrow: renew the car insurance", at(-1));
+  // Captured now, so it is as recent as the message.
+  addNote(world.root, { content: "tomorrow: visit the clinic" });
+  const { provider: synthesis, structureCalls } = fakeSynthesis("", () => ({ note1: "none" }));
+  const provider = new FakeAssistantProvider([]);
+  world.clock.set(at(24));
+  world.schedule.settle(at(-24).slice(0, 10));
+  world.schedule.setTime("00:00");
+  await runAssistantOnce({
+    dataRoot: world.root,
+    tempRoot: join(world.root, "tmp"),
+    provider,
+    models: onlyLocal(synthesis),
+    memory: world.memory,
+    chats: createChatRegistry(world.root),
+    people: createPeople(world.root, { ownerId: "100" }),
+    clock: world.clock,
+    timeZone: "UTC",
+  });
+  assert.match(provider.sent[0]?.text ?? "", /Morning brief/);
+  const [asked, ...others] = structureCalls.filter(({ schema }) => "note1" in schema.properties);
+  assert.deepEqual(others, []);
+  assert.match(asked?.text ?? "", /car insurance/);
+  assert.doesNotMatch(asked?.text ?? "", /clinic/);
 });

@@ -204,14 +204,18 @@ time of the brief are all there. Then:
 
 ```bash
 ./paios assistant stop
+mkdir -p "$HOME/backups"
+cp -R .local/paios/knowledge "$HOME/backups/paios-knowledge-$(date +%Y-%m-%d-%H%M%S)"
 git pull
 npm ci
 npm run build
 ./paios assistant start
 ```
 
-If the start says that the store will be upgraded, make a copy first, as in
-[Back up before the first start of this version](#back-up-before-the-first-start-of-this-version).
+Do not leave the copy out. A new version may change the format of the knowledge store.
+The start then converts the store without asking, and an older PAIOS cannot open it any
+more. Use your own path if `PAIOS_DATA_ROOT` is set. When the new version works, delete
+the copy.
 
 ## Prepare the CLI
 
@@ -743,13 +747,18 @@ nowhere else. The brief has three parts:
 
 - **Calendar**: the events of the day in your main calendar.
 - **Email**: unread mail in the inbox since the last brief.
-- **Plans**: what your notes in the private chat of the last seven days say about
-  this day, and the reminders due today. The model of the chat picks the notes;
-  the text shown is always taken from the note itself.
+- **Plans**: what you wrote or said in the private chat in the last seven days
+  about this day, and the reminders due today. The model of the chat picks the
+  messages; the text shown is always taken from the message itself.
 
-If your private chat uses a subscription model, that model gets up to 40 of those
-notes once every morning, and this uses a little of the subscription. With the
-local model they stay on this machine. The calendar and email never go to a model.
+For the plans, the model gets the newest 40 of those messages at most, each cut to
+300 characters, with the day it was written. These are your texts and the
+transcripts of your voice messages and audio files. Questions and requests to the
+bot, documents, notes added in the terminal, indexed files, and other chats are not
+read for the brief. If your private chat uses a subscription model, these messages
+go to its provider once every morning, without a question from you, and this uses a
+little of the subscription. With the local model they stay on this machine. The
+calendar, email, and reminders never go to a model for the brief.
 
 It needs `TELEGRAM_OWNER_ID`, and you must have written to the bot once, because a
 bot cannot start a chat. If the calendar, email, or the model fails, the brief
@@ -865,8 +874,11 @@ last does not go to the new model. The memory of the chat stays.
 **With a subscription, text leaves this machine.** Each message addressed to the
 bot in that chat goes to the provider, together with the stored messages that
 the answer needs. In your private chat these can be terminal notes and indexed
-files. Messages that the bot only stores go to no model. If the local model is
-down, the bot says so and does not turn to a subscription.
+files. A message that the bot only stores goes to no model at that time. Later it
+can go to one in three ways: when an answer, a summary, or a report needs it; for
+the [morning brief](#morning-brief), if it is in your private chat; and to the
+local model only, for [what it learns about you](#what-it-learns-about-you). If the
+local model is down, the bot says so and does not turn to a subscription.
 
 **Paid credits.** PAIOS uses what your subscription includes. If extra usage is
 turned on in your account, the provider goes on into paid credits without
@@ -912,12 +924,14 @@ week`, or `summarize last week`. Ukrainian works too: `підсумуй сьог
 `зроби підсумок за вчора`. A week starts on Monday. In a group, mention the bot
 in the request. Questions and commands to the bot are left out.
 
-A long period may not fit. The bot then summarizes the newest messages that fit
-and says how many it left out. The list of sources shows ten messages and the
-number of the others.
+`/summarize <id>` summarizes one record, `summarize this` the last one you sent or
+looked at, and `summarize my recent notes` the newest five. If you name a topic,
+as in "summarize our hotel options", the bot answers it like a question.
 
-`/summarize <id>` summarizes one record, and `summarize my recent notes` the
-newest five.
+One summary reads up to 10,000 characters. If there is more, the bot summarizes the
+newest messages that fit and says how many it left out. A single record that is
+longer is not summarized, and the bot says so. The list of sources shows ten
+messages and the number of the others.
 
 ### What a chat can read
 
@@ -1029,6 +1043,7 @@ version converts the store too, so stop the assistant and copy the whole data
 directory first:
 
 ```bash
+mkdir -p "$HOME/backups"
 cp -R .local/paios/knowledge "$HOME/backups/paios-knowledge-before-v5"
 ```
 

@@ -334,8 +334,18 @@ run_round() {
 set_aside_leftovers() {
     local label="$1"
     if [ -n "$(git status --porcelain)" ]; then
-        git stash push --include-untracked --quiet -m "build-loop: $label" || true
+        if ! git stash push --include-untracked --quiet -m "build-loop: $label"; then
+            say "stopped: uncommitted leftovers could not be stashed ($label)"
+            exit 1
+        fi
         say "uncommitted leftovers were stashed ($label)"
+    fi
+}
+
+stop_when_out_of_time() {
+    if [ $(( $(date +%s) - START_EPOCH )) -ge $((MAX_HOURS * 3600)) ]; then
+        say "stopped: reached $MAX_HOURS hours"
+        exit 1
     fi
 }
 
@@ -353,13 +363,12 @@ while :; do
         say "stopped: reached $MAX_ROUNDS rounds"
         exit 1
     fi
-    if [ $(( $(date +%s) - START_EPOCH )) -ge $((MAX_HOURS * 3600)) ]; then
-        say "stopped: reached $MAX_HOURS hours"
-        exit 1
-    fi
+    stop_when_out_of_time
 
     subscription_sign_in || { say "stopped: Claude Code is no longer signed in with a Claude subscription"; exit 2; }
     wait_for_headroom || continue
+    # The wait may have lasted for days.
+    stop_when_out_of_time
 
     round=$((round + 1))
     out="$STATE_DIR/round-$(printf '%03d' "$round").jsonl"

@@ -6,8 +6,8 @@ import type { AnswerSynthesisProvider } from "./provider.js";
 
 /**
  * Set on every request: the runtime's own default varies, and it cuts a longer
- * prompt without saying so. `maxPeriodCharacters` in `telegram/ask.ts` is
- * chosen to fit.
+ * prompt without saying so. `maxSummaryCharacters` in `telegram/ask.ts`
+ * is chosen to fit.
  */
 const contextWindowTokens = 8_192;
 

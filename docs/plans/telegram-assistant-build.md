@@ -467,7 +467,8 @@ here, with the chunk that made them.
   delivered and refused again without end. Chunk 5 adds splitting.
 - 3: "Today" is the local day on which the request was written, so a late
   delivery does not change it. Weeks start on Monday.
-- 3: A summary of a period reads at most 10,000 characters, headings included.
+- 3: A summary, of a period or of chosen records, reads at most 10,000 characters,
+  headings included.
   The newest messages that fit are kept. If none fits, the bot says so instead
   of claiming that there are no messages.
 - 3: Ollama always gets a context window of 8192 tokens. Its default differs
@@ -488,7 +489,8 @@ here, with the chunk that made them.
 - 4: A person may have several aliases, because names are inflected in
   Ukrainian. The first is the one shown. An alias gives no rights.
 - 4: Commands and the fixed phrases of Phase 3 are read by pattern, without a
-  model. All other text addressed to the bot goes to the interpreter, in both
+  model. A phrase counts only as the whole message, so "my last day at work is
+  12 January" is a statement. All other text addressed to the bot goes to the interpreter, in both
   modes. This adds one model call before an answer.
 - 4: A message is stored before the model reads it, with a role guessed from
   its form. The role is corrected after the reading. If the reading fails, the
@@ -630,7 +632,7 @@ here, with the chunk that made them.
 - 10: A part that fails says so and the others still come. Only a failure of the
   store holds the whole brief back until the store is there again.
 - 10: Plans come from at most 40 notes of the last seven days in the owner's private
-  chat. The model names a note and quotes it; the code shows only words of that
+  chat. Only messages of that chat count, not the owner library. The model names a note and quotes it; the code shows only words of that
   note. Without notes no model is called, and reminders are listed even if it fails.
 - 10: No model reads email or the calendar. Subjects, senders, and event titles are
   cut to one line without links, commands, or direction marks.
@@ -736,7 +738,8 @@ here, with the chunk that made them.
 - 15: `start` leaves a bot running that cannot reach Telegram yet: it keeps trying.
   `start` then says so and exits with 1.
 - 15: `stop` sends SIGTERM and waits up to 200 seconds, longer than one model run may
-  take. A second `stop` ends the bot at once. Nothing sends SIGKILL.
+  take. A second `stop` ends the bot at once, with status 0, so that the login
+  service does not start it again. Nothing sends SIGKILL.
 - 15: The program reads `.local/secrets.env` as data and never runs it. A line that a
   shell would read in another way is refused by its number, never with its text. The
   file wins over the environment, as when it was loaded by hand. The new process gets
@@ -1104,7 +1107,7 @@ here, with the chunk that made them.
   return a `Period`. "What did I capture today" still lists the newest records
   of any day.
 - For chunk 5: when replies are split, remove the cut in `withSources`.
-- For chunk 6: `maxPeriodCharacters` in `telegram/ask.ts` is chosen for the
+- For chunk 6: `maxSummaryCharacters` in `telegram/ask.ts` is chosen for the
   local context window. `RetrievedRecord` now has `author` and `sentOn`.
 - For chunk 7: `src/paios/time-zone.ts` gives the local date of an instant and
   the start of a local day. Turning a local time of day into an instant is

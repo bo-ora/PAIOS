@@ -50,8 +50,9 @@ export interface ProfileStore {
   ): ProfileNote[];
   /**
    * Marks the notes as read and keeps what they taught, in place of what they
-   * taught before. A note that has changed since is left unread. Beyond the
-   * size limit the oldest entries go, after those named in `drop`.
+   * taught before. When one of them has changed since, nothing changes here and
+   * all stay unread. Beyond the size limit the oldest entries go, after those
+   * named in `drop`.
    */
   learn(
     notes: readonly ProfileNote[],
@@ -164,17 +165,25 @@ export function createProfileStore(dataRoot: string): ProfileStore {
   }
 
   /** False when the message has changed, is gone, or is not to be read. */
-  function markRead(database: DatabaseSync, note: ProfileNote): boolean {
-    const { changes } = database
+  function isCurrent(database: DatabaseSync, note: ProfileNote): boolean {
+    const row = database
       .prepare(`
-        INSERT INTO profile_readings (record_id, text)
-        SELECT id, normalized_text FROM records
-        WHERE id = ? AND normalized_text = ?
+        SELECT record.id FROM records AS record
+        LEFT JOIN profile_readings AS reading ON reading.record_id = record.id
+        WHERE record.id = ? AND record.normalized_text = ?
+          AND COALESCE(reading.closed, 0) = 0
+      `)
+      .get(note.recordId, note.text);
+    return row !== undefined;
+  }
+
+  function markRead(database: DatabaseSync, note: ProfileNote): void {
+    database
+      .prepare(`
+        INSERT INTO profile_readings (record_id, text) VALUES (?, ?)
         ON CONFLICT (record_id) DO UPDATE SET text = excluded.text
-        WHERE closed = 0
       `)
       .run(note.recordId, note.text);
-    return changes > 0;
   }
 
   function trim(
@@ -238,11 +247,12 @@ export function createProfileStore(dataRoot: string): ProfileStore {
 
     learn(notes, entries, drop = []) {
       change((database) => {
+        if (!notes.every((note) => isCurrent(database, note))) {
+          return;
+        }
         const added = new Set<string>();
         for (const note of notes) {
-          if (!markRead(database, note)) {
-            continue;
-          }
+          markRead(database, note);
           const { recordId, personId, workspace } = note;
           database
             .prepare("DELETE FROM profile_entries WHERE record_id = ?")

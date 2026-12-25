@@ -59,7 +59,7 @@ function formatSummaryReply(
       : `I found no messages from ${period} in this chat.`;
   }
   if (outcome.outcome === "too-long") {
-    return "That is too long for one summary. Summarize a single record with /summarize <id>.";
+    return "That is too long for one summary.";
   }
   if (outcome.summary.trim().length === 0) {
     return "I couldn't produce a summary from that.";

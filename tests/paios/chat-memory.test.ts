@@ -397,6 +397,90 @@ test("a Ukrainian question finds a Ukrainian message", async () => {
   );
 });
 
+test("nothing said in one chat reaches a reply or a model through a request in another", async () => {
+  const root = temporaryRoot();
+  const memory = createChatMemory(root);
+  const other = { channel: "telegram", chatId: "-900" } as const;
+  const secret = "behind the quince barrel";
+  const save = (scope: ChatScope, messageId: string, text: string): string =>
+    memory.save(scope, { messageId, text, sentAt: "2026-12-01T08:00:00.000Z" }).record.id;
+  const secretId = save(ChatScope.of(other), "1", `the telescope is hidden ${secret}`);
+  // So that every request finds something, and a model is asked.
+  save(family, "2", "we saw a telescope in the shop");
+
+  const given: string[] = [];
+  const { provider: fake } = fakeSynthesis("an answer", (text, { properties }): Record<string, string> => {
+    if ("request" in properties) {
+      return { request: text.includes("report") ? "reports" : "ask" };
+    }
+    return "heading1" in properties
+      ? { holds: "yes", title: "A report", heading1: "Found", details1: "See the note", notes1: "1" }
+      : text.includes("everything")
+        ? { form: "report", scope: "everything" }
+        : { form: "report", scope: "topic", topic: "telescope" };
+  });
+  const noted =
+    <Asked, Result>(ask: (request: Asked) => Promise<Result>) =>
+    (request: Asked): Promise<Result> => {
+      given.push(JSON.stringify(request));
+      return ask(request);
+    };
+  const deps: AssistantDeps = {
+    dataRoot: root,
+    tempRoot: join(root, "tmp"),
+    provider: new FakeAssistantProvider([]),
+    models: onlyLocal({
+      structure: noted((request) => fake.structure(request)),
+      synthesize: noted((request) => fake.synthesize(request)),
+      summarize: noted((request) => fake.summarize(request)),
+      converse: noted((request) => fake.converse(request)),
+    }),
+    memory,
+    people: createPeople(root, { ownerId: "100" }),
+    chats: createChatRegistry(root),
+    timeZone: "UTC",
+  };
+  const requests = [
+    "/ask where is the telescope",
+    "where is the telescope?",
+    "recent",
+    `/show ${secretId}`,
+    `/summarize ${secretId}`,
+    "summarize today",
+    "summarize my recent notes",
+    "make a report on the telescope",
+    "make a report on everything",
+  ];
+  /** The requests whose reply, or whose questions to a model, hold the secret. */
+  const revealing = async (workspace: { channel: "telegram"; chatId: string }): Promise<string[]> => {
+    const found: string[] = [];
+    for (const [index, text] of requests.entries()) {
+      given.length = 0;
+      const reply = JSON.stringify(
+        await processMessage(
+          inboundFor("text", {
+            messageId: `${workspace.chatId}/${String(index)}`,
+            workspace,
+            chatType: "shared",
+            text,
+            timestamp: "2026-12-01T10:00:00.000Z",
+          }),
+          deps,
+        ),
+      );
+      // A request that names the record may have its id repeated.
+      const marks = text.includes(secretId) ? [secret] : [secret, secretId];
+      if ([reply, ...given].some((words) => marks.some((mark) => words.includes(mark)))) {
+        found.push(text);
+      }
+    }
+    return found;
+  };
+  assert.deepEqual(await revealing(familyWorkspace), []);
+  // The same requests do reveal it where it was said, so they can tell a leak.
+  assert.deepEqual(await revealing(other), requests);
+});
+
 function sourceFiles(folder: string): string[] {
   return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
     const path = join(folder, entry.name);

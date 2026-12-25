@@ -67,6 +67,15 @@ export async function probeLocalModels(
   }
 }
 
+/** Whether the service lists the model; it adds `:latest` to a name without a tag. */
+export function isModelPulled(
+  models: readonly string[] | undefined,
+  name: string,
+): boolean {
+  const listed = /:[^/]*$/.test(name) ? name : `${name}:latest`;
+  return models?.includes(listed) === true;
+}
+
 export async function collectTelegramDiagnostics(
   env: Environment,
   fetch: FetchLike,
@@ -140,7 +149,7 @@ export async function collectTelegramDiagnostics(
   const synthesis = resolveSynthesisConfig(env);
   const models = await probeLocalModels(synthesis.ollamaHost, fetch);
   const ollamaReachable = models !== undefined;
-  const modelPresent = models?.includes(synthesis.model) === true;
+  const modelPresent = isModelPulled(models, synthesis.model);
 
   const problems = [
     problem,

@@ -64,6 +64,12 @@ const fillers = new Set(
   ),
 );
 
+const cancelWords = new Set(
+  "cancel delete remove drop stop please it скасуй скасуйте скасувати видали видаліть видалити прибери приберіть відміни відмініть відмінити будь ласка його".split(
+    " ",
+  ),
+);
+
 function describe({ text, dueAt, timeZone }: Reminder): string {
   return `${localTime(dueAt, timeZone)} (${timeZone}): ${text}`;
 }
@@ -84,12 +90,19 @@ function cancel(
     return nothingScheduled;
   }
   const words = quote(request.words, what);
-  if (words === undefined && (what ?? "").trim() !== "") {
+  const wanted = tokens(words ?? "").filter((word) => !fillers.has(word));
+  // The message may name one that the model did not read.
+  const isUnclear =
+    wanted.length === 0 &&
+    ((words === undefined && (what ?? "").trim() !== "") ||
+      tokens(request.words).some(
+        (word) => !fillers.has(word) && !cancelWords.has(word),
+      ));
+  if (isUnclear) {
     return `Which one should I cancel?\n${list(scheduled)}`;
   }
-  const wanted = tokens(words ?? "").filter((word) => !fillers.has(word));
-  const fitting = scheduled.filter((reminder) => {
-    const own = tokens(describe(reminder));
+  const fitting = scheduled.filter(({ text, dueAt, timeZone }) => {
+    const own = tokens(`${localTime(dueAt, timeZone)} ${text}`);
     return wanted.every((word) => own.some((other) => isSameWord(word, other)));
   });
   const [only, ...others] = fitting;

@@ -457,6 +457,43 @@ test("a full profile is condensed by the model before the oldest entry goes", as
   assert.ok(texts.some((text) => text.startsWith("0 ")));
 });
 
+test("a message edited while the model reads costs the profile no entry", async () => {
+  const bench = new Bench();
+  const count = Math.floor(maxProfileCharacters / maxEntryCharacters);
+  for (let index = 0; index < count; index += 1) {
+    bench.knows(wife, `${String(index)} `.padEnd(maxEntryCharacters, "x"));
+  }
+  bench.knows(wife, "likes long walks by the sea in autumn, and no crowds");
+  const before = bench.texts(wife);
+  bench.says(wife, "I never want a window seat again");
+  bench.says(wife, "We had soup");
+  let isEdited = false;
+  const learner = bench.learner((request) => {
+    if (!("covered1" in request.schema.properties)) {
+      return windowSeat(request);
+    }
+    if (!isEdited) {
+      isEdited = true;
+      bench.memory.edit(ChatScope.of(family), {
+        messageId: String(count + 2),
+        text: "Sorry, I never want a window seat, ever",
+      });
+    }
+    return { covered1: "3" };
+  });
+  await learner.tick();
+  assert.ok(isEdited);
+  assert.deepEqual(bench.texts(wife), before);
+  assert.equal(bench.unread().length, 2);
+
+  await learner.tick();
+  assert.deepEqual(bench.texts(wife), [
+    ...before.filter((text) => !text.startsWith("2 ")),
+    "avoids window seats",
+  ]);
+  assert.equal(bench.unread().length, 0);
+});
+
 test("a full profile still takes the new entry when condensing fails", async () => {
   const bench = new Bench();
   const count = Math.floor(maxProfileCharacters / maxEntryCharacters);

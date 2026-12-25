@@ -29,7 +29,7 @@ const maxLineLength = 200;
 const notePeriodDays = 7;
 
 export interface BriefSources {
-  /** The owner's private chat: its memory and its reminders. */
+  /** The owner's private chat: its own messages and its reminders. */
   chat: ScopedMemory;
   workspace: Workspace;
   reminders: Pick<ReminderStore, "scheduled">;
