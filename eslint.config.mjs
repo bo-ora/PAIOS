@@ -7,7 +7,7 @@ import tseslint from "typescript-eslint";
 export default defineConfig(
   globalIgnores(["dist/", ".test-dist/", "node_modules/"]),
   {
-    files: ["src/**/*.ts", "tests/paios/**/*.ts"],
+    files: ["src/**/*.ts", "tests/paios/**/*.ts", "tests/assistant/**/*.ts", "tests/support/**/*.ts"],
     extends: [
       eslint.configs.recommended,
       tseslint.configs.recommendedTypeChecked,
@@ -32,7 +32,7 @@ export default defineConfig(
     },
   },
   {
-    files: ["tests/paios/**/*.ts"],
+    files: ["tests/paios/**/*.ts", "tests/assistant/**/*.ts", "tests/support/**/*.ts"],
     rules: {
       "@typescript-eslint/no-floating-promises": "off",
     },
