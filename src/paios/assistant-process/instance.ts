@@ -24,11 +24,18 @@ export interface AssistantState extends Partial<Record<AssistantPart, boolean>> 
   startedAt: string;
   /** When the process last had a sign of life to report. */
   seenAt: string;
+  /**
+   * What the owner is to know of a cloud model, kept current; empty when there
+   * is nothing to tell, absent until the assistant has looked.
+   */
+  modelNotice?: string;
 }
 
 export interface Instance {
   /** Notes how a part is doing. */
   report: (part: AssistantPart, isWell: boolean) => void;
+  /** Notes what `start` tells the owner of a cloud model. */
+  tellOfModel: (notice: string) => void;
   release: () => void;
 }
 
@@ -136,6 +143,10 @@ export function claimInstance(dataRoot: string): Instance | undefined {
       if (isNews || Date.now() - notedAt >= noteEveryMilliseconds) {
         note();
       }
+    },
+    tellOfModel(modelNotice) {
+      state = { ...state, modelNotice };
+      note();
     },
     release() {
       rmSync(path, { force: true });

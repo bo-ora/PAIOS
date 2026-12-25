@@ -75,8 +75,23 @@ flowchart LR
     P8["Phase 8<br/>Personal Operations<br/>PROVISIONAL"]
     P9["Phase 9<br/>Telegram Family Assistant<br/>IN PROGRESS"]
 
-    P0 --> P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7 --> P8
+    %% Solid: depends on. Dotted: informed by.
+    P0 --> P1 --> P2 --> P3 --> P4 --> P5
+    P1 --> P3
+    P1 --> P4
+    P0 --> P6
+    P1 --> P7
+    P2 --> P9
     P3 --> P9
+    P1 -.-> P6
+    P2 -.-> P6
+    P3 -.-> P6
+    P4 -.-> P6
+    P5 -.-> P6
+    P4 -.-> P8
+    P5 -.-> P8
+    P6 -.-> P8
+    P7 -.-> P8
 ```
 
 ## Phase Table

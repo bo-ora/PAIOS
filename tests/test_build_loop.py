@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -192,21 +193,38 @@ class BuildLoopTests(unittest.TestCase):
                     self.assertFalse((self.world / "readings").exists())
                     self.assertFalse((self.world / "sessions").exists())
 
-    def test_a_window_at_its_limit_reads_as_full(self) -> None:
-        reading = self.world / "reading.jsonl"
-        reading.write_text(
-            '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected",'
-            '"unifiedWindows":{"five_hour":{"utilization":0.5}}}}\n',
-            encoding="utf-8",
-        )
-        result = subprocess.run(
-            ["node", str(ROOT / "scripts" / "build-loop-usage.mjs"), str(reading)],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        # A ceiling of 1 is allowed, so a window at its limit must reach it.
-        self.assertIn('"utilization":1,', result.stdout)
+    def test_a_refused_window_reads_as_full_and_a_warned_one_as_nearly_full(self) -> None:
+        # A ceiling of 1 is allowed, so a window that refuses requests must
+        # reach it; one that only warns still serves requests and must not.
+        for status, used, expected in (
+            ("rejected", 0.5, 1),
+            ("some_new_refusal", 0.5, 1),
+            ("allowed_warning", 0.5, 0.99),
+            ("allowed_warning", 0.995, 0.995),
+            ("allowed", 0.5, 0.5),
+        ):
+            with self.subTest(status=status, used=used):
+                reading = self.world / "reading.jsonl"
+                reading.write_text(
+                    json.dumps(
+                        {
+                            "type": "rate_limit_event",
+                            "rate_limit_info": {
+                                "status": status,
+                                "unifiedWindows": {"five_hour": {"utilization": used}},
+                            },
+                        }
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                result = subprocess.run(
+                    ["node", str(ROOT / "scripts" / "build-loop-usage.mjs"), str(reading)],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(json.loads(result.stdout)["utilization"], expected)
 
     def test_a_ceiling_that_is_a_share_of_a_window_is_accepted(self) -> None:
         for settings in ({}, *({"BUILD_LOOP_USAGE_CEILING": c} for c in ("1", "1.0", "0.5", ".8"))):

@@ -184,6 +184,46 @@ describe("the assistant commands", () => {
     });
   }
 
+  test("start on a running assistant tells of the model the owner has chosen since", async (t) => {
+    const system = await openSystem(t);
+    const terminal = { PATH: pathWithStandIn(system) };
+    const started = await system.run("start", terminal);
+    assert.equal(started.exitCode, 0, started.stderr);
+    assert.deepEqual(modelNotices(started.stdout), []);
+
+    const { telegram } = system.telegram;
+    const choose = async (model: MainModel): Promise<string> => {
+      const before = telegram.sent.length;
+      telegram.message(
+        { id: 100, type: "private" },
+        { id: 100 },
+        { text: `/model ${model}` },
+      );
+      await until(() => telegram.sent.length > before, "the choice is confirmed");
+      assert.match(telegram.sent.at(-1)?.text ?? "", new RegExp(`is now: ${model}`));
+      return (await system.run("start", terminal)).stdout;
+    };
+    const [notice, ...more] = modelNotices(await choose("claude-subscription"));
+    assert.match(notice ?? "", /served by claude-subscription: .*leave this machine/);
+    assert.deepEqual(more, []);
+    assert.equal(await choose("local"), "The assistant is already running.\n");
+  });
+
+  test("start says in its own words when the running assistant has told of no model", async (t) => {
+    const system = await openSystem(t);
+    const instance = claimInstance(system.dataRoot);
+    assert.ok(instance !== undefined);
+    t.after(() => {
+      instance.release();
+    });
+    const { exitCode, stdout } = await system.run("start");
+    assert.equal(exitCode, 0);
+    assert.equal(
+      stdout,
+      "The assistant is already running.\nIt is not known here which model serves the owner's private chat. Send /model there to see it.\n",
+    );
+  });
+
   test("start tells why the assistant ended at once", async (t) => {
     const system = await openSystem(t);
     system.telegram.telegram.refusing.add("getUpdates");

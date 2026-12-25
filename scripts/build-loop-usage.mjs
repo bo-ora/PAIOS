@@ -44,9 +44,12 @@ function scan(text) {
                     report.resetsAt = window?.resetsAt ?? null;
                 }
             }
-            // A status other than "allowed" means the window is at its limit: full.
-            if (typeof info.status === 'string' && info.status !== 'allowed' && report.utilization < 1) {
-                report.utilization = 1;
+            // "allowed_warning" still serves requests: the window is nearly full.
+            // Any other status that is not "allowed" refuses them: it is full.
+            // A status this tool does not know is read as a refusal, the safe side.
+            if (typeof info.status === 'string' && info.status !== 'allowed') {
+                const floor = info.status === 'allowed_warning' ? 0.99 : 1;
+                report.utilization = Math.max(report.utilization, floor);
                 report.window ??= info.rateLimitType ?? null;
                 report.resetsAt ??= info.resetsAt ?? null;
             }

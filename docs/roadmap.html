@@ -6,10 +6,12 @@
 <title>PAIOS roadmap</title>
 <!--
   To update: edit only the roadmap-data block below, together with docs/ROADMAP.md.
-  Phase numbers, statuses and dependsOn must match the phase table and the Mermaid
-  graph there; `python3 scripts/validate_repository.py .` fails if they do not.
+  `python3 scripts/validate_repository.py .` fails if phases, titles, statuses,
+  dependencies, the current phase or the scenario counts disagree with the repository.
+  "dependsOn" is what must be finished first (solid arrows, "Depends on" in the table);
+  "informedBy" is what it should learn from (dotted arrows in the Mermaid graph).
   A "left" item is a string, or {"text": "...", "owner": true} if it waits for the owner.
-  Layout, arrows, progress and the parallel columns are computed from the data.
+  Layout, arrows, progress and "can start now" are computed from the data.
 -->
 <script type="application/json" id="roadmap-data">
 {
@@ -20,7 +22,7 @@
       "id": "P0", "number": 0, "title": "Development Operating System", "status": "completed",
       "value": "Develop PAIOS consistently and resume after time away",
       "dependsOn": [],
-      "needs": "Nothing",
+      "informedBy": [],
       "built": ["Shared operating model for AI sessions", "Requirement, decision, plan and audit records", "Repository validation and CI", "paios status command", "Roadmap and debt tracking"],
       "left": [],
       "done": ["Status command passes every check", "One delivery cycle audited"],
@@ -34,7 +36,7 @@
       "id": "P1", "number": 1, "title": "Local Knowledge Loop", "status": "completed",
       "value": "Capture knowledge locally and find it later with sources",
       "dependsOn": ["P0"],
-      "needs": "Phase 0",
+      "informedBy": [],
       "built": ["Command line and inbox capture", "Text and document import", "Audio transcription", "Durable local storage", "Full-text search with sources"],
       "left": [],
       "done": ["Note, document and audio captured, searched and retrieved offline with sources"],
@@ -48,7 +50,7 @@
       "id": "P2", "number": 2, "title": "Telegram Daily Assistant", "status": "completed",
       "value": "Use PAIOS in daily life from Telegram",
       "dependsOn": ["P1"],
-      "needs": "Phase 1",
+      "informedBy": [],
       "built": ["Telegram workspaces", "Text, voice and document capture", "Knowledge search", "Answers with sources", "Safe command and approval limits"],
       "left": [],
       "done": ["Telegram captures supported inputs", "Answers trace to sources", "No silent data loss"],
@@ -60,8 +62,8 @@
     {
       "id": "P3", "number": 3, "title": "Conversational Recall", "status": "completed",
       "value": "Hold a real conversation with the assistant, local and free",
-      "dependsOn": ["P2"],
-      "needs": "Phases 1 and 2",
+      "dependsOn": ["P1", "P2"],
+      "informedBy": [],
       "built": ["Recall by date and type", "View and summarize whole records", "Multi-turn dialogue", "Grounded and assist modes", "Ukrainian and English voice"],
       "left": [],
       "done": ["Recall works without a model", "Grounded mode keeps its guarantee", "Both languages transcribed", "No personal data leaves the machine"],
@@ -74,8 +76,8 @@
     {
       "id": "P4", "number": 4, "title": "Health Journal", "status": "approved",
       "value": "Garmin health data in PAIOS, traceable and queryable",
-      "dependsOn": ["P3"],
-      "needs": "Phases 1 and 3, and a real Garmin export",
+      "dependsOn": ["P1", "P3"],
+      "informedBy": [],
       "built": [],
       "left": [
         {"text": "Provide a real Garmin Connect export", "owner": true},
@@ -95,7 +97,7 @@
       "id": "P5", "number": 5, "title": "Wearable Health Intelligence", "status": "provisional",
       "value": "Automatic sync and health insights",
       "dependsOn": ["P4"],
-      "needs": "Phase 4",
+      "informedBy": [],
       "built": [],
       "left": [
         {"text": "Approve requirements", "owner": true},
@@ -110,8 +112,8 @@
     {
       "id": "P6", "number": 6, "title": "Durable Personal Automation", "status": "provisional",
       "value": "Long workflows that survive interruptions",
-      "dependsOn": ["P5"],
-      "needs": "Phase 0, informed by real workflows of phases 1 to 5",
+      "dependsOn": ["P0"],
+      "informedBy": ["P1", "P2", "P3", "P4", "P5"],
       "built": [],
       "left": [
         {"text": "Approve requirements", "owner": true},
@@ -126,11 +128,12 @@
     {
       "id": "P7", "number": 7, "title": "Semantic Memory", "status": "provisional",
       "value": "Find related knowledge that keyword search misses",
-      "dependsOn": ["P6"],
-      "needs": "Phase 1, with documented search failures",
+      "dependsOn": ["P1"],
+      "informedBy": [],
       "built": [],
       "left": [
         {"text": "Approve requirements", "owner": true},
+        "Document where keyword search fails",
         "Embeddings and semantic retrieval",
         "Links between people, things and topics",
         "Rebuildable indexes",
@@ -142,11 +145,12 @@
     {
       "id": "P8", "number": 8, "title": "Personal Operations", "status": "provisional",
       "value": "A broader personal executive assistant",
-      "dependsOn": ["P7"],
-      "needs": "Validated needs from earlier phases",
+      "dependsOn": [],
+      "informedBy": ["P4", "P5", "P6", "P7"],
       "built": [],
       "left": [
         {"text": "Approve requirements", "owner": true},
+        "Validate needs from earlier phases",
         "Personal CRM",
         "Projects and recurring workflows",
         "Dashboards and mobile interfaces",
@@ -158,15 +162,13 @@
     {
       "id": "P9", "number": 9, "title": "Telegram Family Assistant", "status": "in-progress",
       "value": "One private assistant in the family's topic chats",
-      "dependsOn": ["P3"],
-      "needs": "Phases 2 and 3",
+      "dependsOn": ["P2", "P3"],
+      "informedBy": [],
       "built": ["Silent group observer", "Memory sealed per chat", "People, permissions, profiles", "Telegram history import", "Web search, calendar, reminders", "Scheduler and morning brief", "Compact rich reports", "Local or subscription model", "One-command start and guides"],
       "left": [
-        "Nine review findings, being fixed now",
         "Pull request and CI, not yet run",
-        {"text": "Live test: Telegram", "owner": true},
-        {"text": "Live test: calendar and email", "owner": true},
-        {"text": "Live test: real model", "owner": true}
+        {"text": "Approve the push of the latest fixes", "owner": true},
+        {"text": "Live checks: Telegram, Google, real model", "owner": true}
       ],
       "done": ["Every scenario passes, none open", "All checks green", "Owner's live checks pass"],
       "meters": [
@@ -188,8 +190,7 @@
       ],
       "links": [
         {"label": "Requirement", "href": "requirements/telegram-assistant-goal.md"},
-        {"label": "Plan and live checks", "href": "plans/telegram-assistant-build.md"},
-        {"label": "Open findings", "href": "plans/2026-12-25-review-leftovers-and-roadmap-plan.md"}
+        {"label": "Plan and live checks", "href": "plans/telegram-assistant-build.md"}
       ]
     }
   ]
@@ -202,7 +203,7 @@
   --line: #cfd3d9; --track: #dfe2e7; --band: #e3e8f1; --edge: #737a84; --accent: #1d4fa8;
   --green: #17693a; --green-bg: #dff1e6; --blue: #1d4fa8; --blue-bg: #e1eafb;
   --amber: #7a4b00; --amber-bg: #faecd0; --grey: #525860; --grey-bg: #e9ebee;
-  --violet: #5d3b99; --violet-bg: #ede6f8; --red: #9c1f1f; --red-bg: #fae3e1;
+  --violet: #5d3b99; --violet-bg: #ede6f8; --red: #9c1f1f; --red-bg: #fae3e1; --go: #0a5c68; --go-bg: #cdedf1;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -210,7 +211,7 @@
     --line: #3d434b; --track: #383d45; --band: #262d39; --edge: #7f8792; --accent: #8db4ff;
     --green: #82d6a3; --green-bg: #1b3a28; --blue: #a3c2ff; --blue-bg: #1f3155;
     --amber: #f0c473; --amber-bg: #41310f; --grey: #bcc2ca; --grey-bg: #30353c;
-    --violet: #ccb3f7; --violet-bg: #382b51; --red: #f5a8a2; --red-bg: #4a2220;
+    --violet: #ccb3f7; --violet-bg: #382b51; --red: #f5a8a2; --red-bg: #4a2220; --go: #86dde8; --go-bg: #123f48;
   }
 }
 [data-status] { --tone: var(--grey); --tone-bg: var(--grey-bg); }
@@ -246,45 +247,50 @@ h1 span { color: var(--muted); font-weight: 400; }
 .chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; border: 1.5px solid currentColor; }
 [data-status="completed"] > .chip::before, .chip[data-status="completed"]::before,
 [data-status="in-progress"] > .chip::before, .chip[data-status="in-progress"]::before { background: currentColor; }
+.go { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border: 0; border-radius: 9px; background: var(--go-bg); color: var(--go); font-size: 11px; font-weight: 650; white-space: nowrap; }
+.go::before { content: ""; border: solid transparent; border-width: 4px 0 4px 6px; border-left-color: currentColor; }
+.startable { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 10px; }
+.startable .go { font-size: 12px; padding: 2px 9px; }
 .bar { display: block; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--tone, var(--accent)); }
 .meters .bar { height: 8px; }
 
-.legend { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 14px; color: var(--muted); font-size: 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 11px; color: var(--muted); font-size: 12px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 18px; height: 12px; border-radius: 3px; }
 .legend .k-band { background: var(--band); border: 1px solid var(--line); }
-.legend .k-wait { border: 1px dashed var(--edge); }
 .legend .bar { width: 24px; height: 4px; }
 .legend .bar b { display: block; width: 60%; height: 100%; background: var(--muted); }
-.legend svg { width: 22px; height: 10px; }
+.legend svg { width: 26px; height: 10px; }
 
-.graph { position: relative; display: grid; padding: 14px 10px 16px; margin: 0 -10px; }
+.graph { position: relative; display: grid; padding: 24px 10px; margin: 0 -10px; }
 .graph > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .edge { fill: none; stroke: var(--edge); stroke-width: 1.5; }
-.edge.on { stroke: var(--accent); stroke-width: 2.5; }
+.edge.on { stroke: var(--accent); stroke-width: 2.25; }
+.edge.soft { stroke-dasharray: 4 4; }
 .arrow { fill: var(--edge); }
 .arrow.on { fill: var(--accent); }
 .band { background: var(--band); border-radius: 8px; margin: -9px; }
 .tile { position: relative; min-width: 0; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 9px; }
-.tile.waits { border-style: dashed; border-color: var(--edge); }
+.tile.startable-now { border-color: var(--go); }
 .tile:hover { border-color: var(--accent); }
 .tile[aria-pressed="true"] { border: 1px solid var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .tile .number { font-size: 16px; font-weight: 700; line-height: 1.1; color: var(--tone); }
 .tile .title { font-weight: 600; line-height: 1.25; overflow-wrap: break-word; }
 .pin { position: absolute; right: 6px; top: -10px; padding: 1px 6px; border-radius: 8px; background: var(--accent); color: var(--surface); font-size: 10.5px; line-height: 15px; font-weight: 650; white-space: nowrap; }
 
-.wide { grid-auto-columns: minmax(0, 1fr); column-gap: 24px; row-gap: 22px; }
-.wide .tile { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-height: 118px; }
+.wide { grid-auto-columns: minmax(0, 1fr); column-gap: 30px; row-gap: 22px; }
+.wide .tile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 134px; }
 .wide .title { flex: 1; font-size: 12.5px; }
 .wide .bar { align-self: stretch; }
 
-.tall { column-gap: 20px; row-gap: 20px; }
+.tall { column-gap: 20px; row-gap: 26px; padding: 14px 24px 16px; }
 .tall .tile { display: grid; grid-template-columns: auto 1fr; gap: 5px 9px; align-items: center; align-content: space-between; }
-.tall .chip { justify-self: start; grid-column: 1 / -1; }
+.tall .chip, .tall .go { justify-self: start; grid-column: 1 / -1; }
 .tall .bar { grid-column: 1 / -1; }
 .tall .solo { grid-column: 1 / -1; grid-template-columns: auto 1fr auto; }
 .tall .solo .chip { grid-column: auto; }
+.tall .solo .go { grid-column: 2 / -1; }
 .tall .pin { top: auto; bottom: -14px; }
 
 .detail { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px 16px; margin-bottom: 20px; }
@@ -333,12 +339,14 @@ a { color: var(--accent); }
     <div><p id="overall"></p><div class="segments" id="segments" role="img"></div></div>
     <div class="meters" id="meters"></div>
   </div>
+  <div class="startable" id="startable"></div>
 </header>
 <main>
   <div class="legend">
-    <span><i class="k-band"></i>Side by side: can run in parallel</span>
-    <span><svg viewBox="0 0 22 10" aria-hidden="true"><path class="edge" d="M0 5H15"/><path class="arrow" d="M14 1l8 4-8 4z"/></svg>Must come first</span>
-    <span><i class="k-wait"></i>Waits for an earlier phase</span>
+    <span><i class="k-band"></i>Same column: can run in parallel</span>
+    <span><svg viewBox="0 0 26 10" aria-hidden="true"><path class="edge" d="M0 5H18"/><path class="arrow" d="M18 1l8 4-8 4z"/></svg>Must come first</span>
+    <span><svg viewBox="0 0 26 10" aria-hidden="true"><path class="edge soft" d="M0 5H18"/><path class="arrow" d="M18 1l8 4-8 4z"/></svg>Informs</span>
+    <span class="muted">Select a phase to see all its arrows</span>
     <span><span class="bar"><b></b></span>Built share of listed work</span>
   </div>
   <div class="graph" id="graph" role="group" aria-label="Phases by dependency"></div>
@@ -378,20 +386,34 @@ function bar(share) {
 }
 
 const isDone = (phase) => phase.status === "completed";
-const waits = (phase) => phase.dependsOn.some((id) => !isDone(byId.get(id)));
+const phasesOf = (ids) => ids.map((id) => byId.get(id));
+const before = (phase) => [...phase.dependsOn, ...phase.informedBy];
 const unlocks = (phase) => phases.filter((other) => other.dependsOn.includes(phase.id));
+const informs = (phase) => phases.filter((other) => other.informedBy.includes(phase.id));
+// Free to begin: what it depends on is completed. A phase that depends on nothing
+// but learns from other phases waits for those.
+function canStart(phase) {
+  if (isDone(phase) || phase.status === "in-progress") return false;
+  return phasesOf(phase.dependsOn.length ? phase.dependsOn : phase.informedBy).every(isDone);
+}
 function builtShare(phase) {
   if (isDone(phase)) return 1;
   const total = phase.built.length + phase.left.length;
   return total ? phase.built.length / total : 0;
 }
-// Longest path from a phase without dependencies; decides the column.
-function depth(phase, path = []) {
-  if (path.includes(phase.id)) throw new Error(`Circular dependency at ${phase.id}`);
-  return Math.max(-1, ...phase.dependsOn.map((id) => depth(byId.get(id), [...path, phase.id]))) + 1;
+// Longest path from a phase with nothing before it; decides the column.
+function depth(phase) {
+  return Math.max(-1, ...phasesOf(before(phase)).map(depth)) + 1;
 }
 function chainLength(phase) {
-  return 1 + Math.max(0, ...unlocks(phase).map(chainLength));
+  return 1 + Math.max(0, ...[...unlocks(phase), ...informs(phase)].map(chainLength));
+}
+// True if the arrow only repeats a longer route. A "must come first" arrow is
+// repeated only by a route of such arrows; an "informs" arrow by any route.
+function isShortcut({ from, to, kind }) {
+  const previous = kind === "hard" ? (phase) => phase.dependsOn : before;
+  const reaches = (phase) => previous(phase).some((id) => id === from || reaches(byId.get(id)));
+  return phasesOf(previous(byId.get(to))).some((phase) => phase.id !== from && reaches(phase));
 }
 
 function columns() {
@@ -423,6 +445,16 @@ function renderHeader() {
       el("p", "", `${meter.label} `, el("strong", "", `${meter.built}/${meter.total}`)),
       bar(meter.built / meter.total)));
   }
+  const startable = phases.filter(canStart);
+  document.getElementById("startable").append(
+    el("strong", "", "Can start now"),
+    ...(startable.length ? startable.map((phase) => {
+      const button = el("button", "go", `${phase.number} ${phase.title}`);
+      button.type = "button";
+      button.addEventListener("click", () => select(phase.id));
+      return button;
+    }) : [el("span", "", "nothing")]),
+    el("span", "muted", `The roadmap runs one phase at a time, now phase ${current.number}`));
 }
 
 function renderTiles() {
@@ -430,14 +462,15 @@ function renderTiles() {
     const share = builtShare(phase);
     const status = phase.status.replaceAll("-", " ");
     const tile = el("button", "tile",
-      el("span", "number", String(phase.number)), el("span", "title", phase.title), chip(phase.status), bar(share));
+      el("span", "number", String(phase.number)), el("span", "title", phase.title), chip(phase.status),
+      ...(canStart(phase) ? [el("span", "go", "can start now")] : []), bar(share));
     tile.type = "button";
     tile.dataset.status = phase.status;
-    tile.classList.toggle("waits", !isDone(phase) && waits(phase));
+    tile.classList.toggle("startable-now", canStart(phase));
     const here = phase.id === data.currentPhase;
     if (here) tile.append(el("span", "pin", "You are here"));
     tile.setAttribute("aria-label",
-      `Phase ${phase.number}: ${phase.title}, ${status}, ${Math.round(share * 100)}% built${here ? ", you are here" : ""}`);
+      `Phase ${phase.number}: ${phase.title}, ${status}, ${Math.round(share * 100)}% built${canStart(phase) ? ", can start now" : ""}${here ? ", you are here" : ""}`);
     tile.addEventListener("click", () => select(phase.id));
     tiles.set(phase.id, tile);
   }
@@ -472,30 +505,52 @@ function placeTiles() {
   drawEdges();
 }
 
+// Arrows are worked out along the flow (a) and across it (c), then turned for the layout.
 function drawEdges() {
   const wide = graph.classList.contains("wide");
   const canvas = graph.querySelector("svg");
-  canvas.replaceChildren();
-  const edges = phases.flatMap((phase) => phase.dependsOn.map((id) => [id, phase.id]));
-  const touches = (edge) => edge.includes(selected);
-  // Highlighted arrows last, so they lie on top.
-  edges.sort((a, b) => touches(a) - touches(b));
+  const box = (id) => {
+    const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = tiles.get(id);
+    return wide ? { a1: x, a2: x + w, c1: y, c2: y + h } : { a1: y, a2: y + h, c1: x, c2: x + w };
+  };
+  const at = (a, c) => (wide ? `${a} ${c}` : `${c} ${a}`);
+  const boxes = phases.map((phase) => box(phase.id));
+  const rim = { hard: Math.min(...boxes.map((b) => b.c1)) - 13, soft: Math.max(...boxes.map((b) => b.c2)) + 13 };
+  const edges = phases.flatMap((phase) => [
+    ...phase.dependsOn.map((from) => ({ from, to: phase.id, kind: "hard" })),
+    ...phase.informedBy.map((from) => ({ from, to: phase.id, kind: "soft" })),
+  ]).map((edge) => ({ ...edge, on: edge.from === selected || edge.to === selected }))
+    .filter((edge) => edge.on || !isShortcut(edge))
+    // Highlighted arrows last, so they lie on top.
+    .sort((x, y) => x.on - y.on);
+  const isNear = (edge) => depth(byId.get(edge.to)) - depth(byId.get(edge.from)) === 1;
+  // Long arrows to one phase share a track around the outside; other phases get their own.
+  const tracks = { hard: [], soft: [] };
   for (const edge of edges) {
-    const [from, to] = edge.map((id) => tiles.get(id));
-    const on = touches(edge) ? " on" : "";
-    let line, head;
-    if (wide) {
-      const x1 = from.offsetLeft + from.offsetWidth, y1 = from.offsetTop + from.offsetHeight / 2;
-      const x2 = to.offsetLeft - 2, y2 = to.offsetTop + to.offsetHeight / 2, mid = (x1 + x2 - 7) / 2;
-      line = `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2 - 7} ${y2}`;
-      head = `M${x2 - 8} ${y2 - 4}L${x2} ${y2}L${x2 - 8} ${y2 + 4}z`;
+    if (!isNear(edge) && !tracks[edge.kind].includes(edge.to)) tracks[edge.kind].push(edge.to);
+  }
+  canvas.replaceChildren();
+  for (const edge of edges) {
+    const { from, to, kind, on } = edge;
+    const source = box(from), target = box(to);
+    const near = isNear(edge);
+    const share = near ? 0.5 : kind === "hard" ? 0.25 : 0.75;
+    const a1 = source.a2, c1 = source.c1 + (source.c2 - source.c1) * share;
+    const a2 = target.a1 - 2, c2 = target.c1 + (target.c2 - target.c1) * share;
+    let line;
+    if (near) {
+      const mid = (a1 + a2 - 7) / 2;
+      line = `M${at(a1, c1)}C${at(mid, c1)} ${at(mid, c2)} ${at(a2 - 7, c2)}`;
     } else {
-      const x1 = from.offsetLeft + from.offsetWidth / 2, y1 = from.offsetTop + from.offsetHeight;
-      const x2 = to.offsetLeft + to.offsetWidth / 2, y2 = to.offsetTop - 2, mid = (y1 + y2 - 7) / 2;
-      line = `M${x1} ${y1}C${x1} ${mid} ${x2} ${mid} ${x2} ${y2 - 7}`;
-      head = `M${x2 - 4} ${y2 - 8}L${x2} ${y2}L${x2 + 4} ${y2 - 8}z`;
+      // Around the outside, so a long arrow never passes behind another tile. Drawn from
+      // its end, so that the dashes of arrows on one track fall together.
+      const track = tracks[kind].indexOf(to) * 4;
+      const out = a1 + 7 + track, back = a2 - 14, side = rim[kind] + (kind === "hard" ? -track : track);
+      line = `M${at(a2 - 7, c2)}L${at(back, c2)}L${at(back, side)}L${at(out, side)}L${at(out, c1)}L${at(a1, c1)}`;
     }
-    canvas.append(svg("path", { class: `edge${on}`, d: line }), svg("path", { class: `arrow${on}`, d: head }));
+    const head = `M${at(a2 - 8, c2 - 4)}L${at(a2, c2)}L${at(a2 - 8, c2 + 4)}z`;
+    const state = on ? " on" : "";
+    canvas.append(svg("path", { class: `edge ${kind}${state}`, d: line }), svg("path", { class: `arrow${state}`, d: head }));
   }
 }
 
@@ -528,11 +583,12 @@ function renderDetail(phase) {
     return anchor;
   });
   const parts = [
-    el("div", "", chip(phase.status), title, el("p", "", phase.value),
+    el("div", "", chip(phase.status), " ", ...(canStart(phase) ? [el("span", "go", "can start now")] : []), title, el("p", "", phase.value),
       el("div", "flow",
-        el("span", "muted", "After"), phaseButtons(phase.dependsOn.map((id) => byId.get(id))),
+        el("span", "muted", "After"), phaseButtons(phasesOf(phase.dependsOn)),
+        ...(phase.informedBy.length ? [el("span", "muted", "Informed by"), phaseButtons(phasesOf(phase.informedBy))] : []),
         el("span", "muted", "Unlocks"), phaseButtons(unlocks(phase)),
-        el("span", "muted", "Needs"), el("span", "", phase.needs)),
+        ...(informs(phase).length ? [el("span", "muted", "Informs"), phaseButtons(informs(phase))] : [])),
       links.length ? el("div", "links", ...links) : el("p", "links muted", "No requirement or plan yet")),
     el("div", "", heading("Built", phase.built.length),
       phase.built.length ? list("built", phase.built) : el("p", "muted", "Nothing yet")),

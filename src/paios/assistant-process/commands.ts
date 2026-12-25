@@ -19,7 +19,6 @@ import {
   readState,
 } from "./instance.js";
 import { logPath, openLog } from "./log-file.js";
-import { readStartNotice } from "./start-notice.js";
 
 /** What the owner does with the assistant in the background (ADR-0009 §12). */
 
@@ -66,10 +65,10 @@ function lastWords(dataRoot: string, startsAt: number): string | undefined {
     .at(-1);
 }
 
-/** What the assistant said at its start about a cloud model, for the terminal. */
-function startNotice(dataRoot: string, pid: number | undefined): string {
+/** What the owner is to know of a cloud model; nothing when none is used. */
+function modelNoticeOf(state: AssistantState | undefined): string {
   return (
-    readStartNotice(dataRoot, pid) ??
+    state?.modelNotice ??
     "It is not known here which model serves the owner's private chat. Send /model there to see it.\n"
   );
 }
@@ -87,9 +86,7 @@ export async function startAssistant(
   const dataRoot = assistantDataRoot(root, context.environment);
   if (isAssistantRunning(dataRoot)) {
     io.stdout("The assistant is already running.\n");
-    const notice = startNotice(dataRoot, readState(dataRoot)?.pid);
-    // The owner may have chosen another model in the chat since.
-    io.stdout(notice === "" ? "" : `When it started, it said:\n${notice}`);
+    io.stdout(modelNoticeOf(readState(dataRoot)));
     return 0;
   }
 
@@ -154,7 +151,7 @@ export async function startAssistant(
         "",
       ].join("\n"),
     );
-    io.stdout(startNotice(dataRoot, child.pid));
+    io.stdout(modelNoticeOf(state));
     return 1;
   }
   // In the order in which they depend on one another.
@@ -164,7 +161,7 @@ export async function startAssistant(
   io.stdout(
     [store, "Local model service: reachable", ...others, "ready", ""].join("\n"),
   );
-  io.stdout(startNotice(dataRoot, child.pid));
+  io.stdout(modelNoticeOf(state));
   return 0;
 }
 

@@ -24,7 +24,10 @@ import {
   modelOf,
   runAssistant,
 } from "../telegram/assistant.js";
-import { createChatRegistry } from "../telegram/chat-registry.js";
+import {
+  type ChatRegistry,
+  createChatRegistry,
+} from "../telegram/chat-registry.js";
 import {
   resolveGoogleConfig,
   resolveModelConfig,
@@ -42,7 +45,6 @@ import { createClaudeWebSearch } from "../web/claude-web-search.js";
 import { assistantDataRoot } from "./checks.js";
 import { claimInstance } from "./instance.js";
 import { makeRoomInOwnLog } from "./log-file.js";
-import { keepStartNotice } from "./start-notice.js";
 
 function transcriptionIfReady(
   root: string,
@@ -98,6 +100,20 @@ function modelNotice(
     }
     return "The store cannot be read now, so it is not known which model serves the owner's private chat. Send /model there to see it.\n";
   }
+}
+
+/** The registry, which also says when the owner has chosen a model for a chat. */
+function withModelChanges(
+  chats: ChatRegistry,
+  changed: () => void,
+): ChatRegistry {
+  return {
+    ...chats,
+    chooseModel(...choice) {
+      chats.chooseModel(...choice);
+      changed();
+    },
+  };
 }
 
 /** Is the assistant, in this process, until it is told to stop. */
@@ -157,7 +173,12 @@ export async function serveAssistant(
         fetch: fetchImpl,
       }),
       memory: createChatMemory(dataRoot),
-      chats: createChatRegistry(dataRoot, telegramConfig.allowedChatIds),
+      chats: withModelChanges(
+        createChatRegistry(dataRoot, telegramConfig.allowedChatIds),
+        () => {
+          instance.tellOfModel(modelNotice(telegramConfig.ownerId, deps));
+        },
+      ),
       people: createPeople(dataRoot, telegramConfig),
       models: createModels({
         config: modelConfig,
@@ -201,7 +222,7 @@ export async function serveAssistant(
     }
     const notice = modelNotice(telegramConfig.ownerId, deps);
     io.stdout(notice);
-    keepStartNotice(dataRoot, notice);
+    instance.tellOfModel(notice);
     if (webSearch !== undefined) {
       io.stdout(
         `Web search is on: the words of a person who asks for it leave this machine through ${webSearch}.\n`,
