@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 
+import { setting } from "../settings.js";
 import type { MediaDescriptor } from "../types.js";
 
 export type AudioNormalizationFailure =
@@ -250,7 +251,7 @@ export function withNormalizedAudio<T>(
     if (code === "ENOENT") {
       throw new AudioNormalizationError(
         "missing-executable",
-        "FFmpeg was not found; configure PAIOS_FFMPEG_PATH or install it on PATH.",
+        `FFmpeg was not found; configure ${setting.ffmpegPath} or install it on PATH.`,
       );
     }
     if (code === "ETIMEDOUT") {

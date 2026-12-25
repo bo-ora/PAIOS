@@ -1,22 +1,12 @@
 import * as assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import type {
-  AnswerSynthesisProvider,
-  ConverseRequest,
-  ConverseResult,
-  SummarizeRequest,
-  SummarizeResult,
-  SynthesisRequest,
-  SynthesisResult,
-} from "../../src/paios/synthesis/provider.js";
-import type {
-  CursorStore,
-  InboundMessage,
-} from "../../src/paios/telegram/messaging.js";
+import { createPeople } from "../../src/paios/people/people.js";
+import type { AnswerSynthesisProvider } from "../../src/paios/synthesis/provider.js";
+import type { InboundMessage } from "../../src/paios/telegram/messaging.js";
 import {
   workspaceKey,
   parseCallbackPayload,
@@ -33,6 +23,7 @@ import {
   defaultSynthesisModel,
   resolveSynthesisConfig,
   resolveTelegramConfig,
+  resolveTimeZone,
   TelegramConfigError,
 } from "../../src/paios/telegram/config.js";
 import type { FetchLike } from "../../src/paios/http-fetch.js";
@@ -41,7 +32,6 @@ import {
   normalizeUpdate,
 } from "../../src/paios/telegram/telegram-provider.js";
 import { addNote, getRecord, searchRecords } from "../../src/paios/knowledge/records.js";
-import type { AudioProcessingOptions } from "../../src/paios/knowledge/audio-processing.js";
 import {
   answerQuestion,
   formatAnswerReply,
@@ -49,18 +39,38 @@ import {
   summarizeRecords,
 } from "../../src/paios/telegram/ask.js";
 import { captureMessage } from "../../src/paios/telegram/capture.js";
-import type {
-  MessagingProvider,
-  OutboundReply,
-} from "../../src/paios/telegram/messaging.js";
+import type { InboundUpdate, MessagingProvider } from "../../src/paios/telegram/messaging.js";
 import {
   processMessage,
   runAssistant,
   runAssistantOnce,
   type AssistantDeps,
 } from "../../src/paios/telegram/assistant.js";
+import { createChatRegistry } from "../../src/paios/telegram/chat-registry.js";
 import { collectTelegramDiagnostics } from "../../src/paios/telegram/doctor.js";
 import { createDialogueStore } from "../../src/paios/telegram/dialogue.js";
+import {
+  ChatScope,
+  createChatMemory,
+  type ScopedMemory,
+} from "../../src/paios/knowledge/chat-memory.js";
+import { onlyLocal } from "./model-fakes.js";
+import {
+  callbackUpdate,
+  downloadProvider,
+  FakeAssistantProvider,
+  fakeAudioOptions,
+  fakeSynthesis,
+  inboundFor,
+  inlineTranscription,
+  jsonResponse,
+  memoryCursorStore,
+  scriptedFetch,
+  textBody,
+  textUpdate,
+  unknownMembers,
+  wavBytes,
+} from "./telegram-fakes.js";
 
 const temporaryRoots: string[] = [];
 
@@ -77,89 +87,14 @@ afterEach(() => {
   temporaryRoots.length = 0;
 });
 
-/** A synthesis provider that records calls and echoes a fixed answer. */
-function fakeSynthesis(answer: string): {
-  provider: AnswerSynthesisProvider;
-  requests: SynthesisRequest[];
-  converseCalls: ConverseRequest[];
-} {
-  const requests: SynthesisRequest[] = [];
-  const converseCalls: ConverseRequest[] = [];
-  const provider: AnswerSynthesisProvider = {
-    synthesize(request: SynthesisRequest): Promise<SynthesisResult> {
-      requests.push(request);
-      const citedRecordIds = request.records.map((r) => r.recordId);
-      return Promise.resolve({
-        outcome: "answered",
-        answer,
-        citedRecordIds,
-      });
-    },
-    summarize(request: SummarizeRequest): Promise<SummarizeResult> {
-      return Promise.resolve({
-        summary: `summary of ${request.records.length} record(s)`,
-        recordIds: request.records.map((r) => r.recordId),
-      });
-    },
-    converse(request: ConverseRequest): Promise<ConverseResult> {
-      converseCalls.push(request);
-      return Promise.resolve({ reply: "open conversational reply" });
-    },
-  };
-  return { provider, requests, converseCalls };
-}
-
-function jsonResponse(
-  body: unknown,
-  init: { ok?: boolean; status?: number; bytes?: Uint8Array } = {},
-): Awaited<ReturnType<FetchLike>> {
+/** Chat 100 as the owner's private chat, which also sees the owner library. */
+function ownerChat(root: string): ScopedMemory {
   return {
-    ok: init.ok ?? true,
-    status: init.status ?? 200,
-    json: () => Promise.resolve(body),
-    arrayBuffer: () =>
-      Promise.resolve(
-        (init.bytes ?? new Uint8Array()).buffer as ArrayBuffer,
-      ),
-  };
-}
-
-function scriptedFetch(
-  routes: { match: string; respond: () => Awaited<ReturnType<FetchLike>> }[],
-): { fetch: FetchLike; calls: string[] } {
-  const calls: string[] = [];
-  const fetch: FetchLike = (url) => {
-    calls.push(url);
-    for (const route of routes) {
-      if (url.includes(route.match)) {
-        return Promise.resolve(route.respond());
-      }
-    }
-    return Promise.resolve(jsonResponse({ ok: false }, { ok: false }));
-  };
-  return { fetch, calls };
-}
-
-function memoryCursorStore(initial: string | null = null): CursorStore {
-  let value = initial;
-  return {
-    read: () => value,
-    write: (cursor) => {
-      value = cursor;
-    },
-  };
-}
-
-function textUpdate(updateId: number, chatId: number, text: string): unknown {
-  return {
-    update_id: updateId,
-    message: {
-      message_id: updateId * 10,
-      chat: { id: chatId, type: "private" },
-      from: { id: chatId },
-      date: 1750000000,
-      text,
-    },
+    memory: createChatMemory(root),
+    scope: ChatScope.of(
+      { channel: "telegram", chatId: "100" },
+      { ownerLibrary: true },
+    ),
   };
 }
 
@@ -168,6 +103,8 @@ function textMessage(text: string): InboundMessage {
     provider: "telegram",
     messageId: "1",
     workspace: { channel: "telegram", chatId: "100" },
+    chatType: "private",
+    addressed: true,
     senderId: "100",
     kind: "text",
     text,
@@ -193,10 +130,10 @@ test("handleConversation grounded mode matches the Phase 2 answer path", async (
   const store = createDialogueStore();
   const { provider } = fakeSynthesis("It is under the blue flowerpot.");
   const expected = formatAnswerReply(
-    await answerQuestion(root, "where is the spare key", provider),
+    await answerQuestion(ownerChat(root), "where is the spare key", provider),
   );
   const reply = await handleConversation(
-    { dataRoot: root, synthesis: provider },
+    { ...ownerChat(root), synthesis: provider },
     "telegram:100",
     "where is the spare key",
     store,
@@ -210,7 +147,7 @@ test("handleConversation assist general question yields a labelled open reply", 
   store.setMode("telegram:100", "assist");
   const { provider, converseCalls } = fakeSynthesis("unused");
   const reply = await handleConversation(
-    { dataRoot: root, synthesis: provider },
+    { ...ownerChat(root), synthesis: provider },
     "telegram:100",
     "brainstorm names for a project",
     store,
@@ -230,7 +167,7 @@ test("handleConversation assist does not treat imperative 'me' as a personal fac
     "show me how to write a haiku",
   ]) {
     const reply = await handleConversation(
-      { dataRoot: root, synthesis: provider },
+      { ...ownerChat(root), synthesis: provider },
       "telegram:100",
       text,
       store,
@@ -256,7 +193,7 @@ test("handleConversation assist treats general advice questions as open conversa
   ];
   for (const text of generalQuestions) {
     const reply = await handleConversation(
-      { dataRoot: root, synthesis: provider },
+      { ...ownerChat(root), synthesis: provider },
       "telegram:100",
       text,
       store,
@@ -281,7 +218,7 @@ test("handleConversation assist still routes genuine recall phrasings to grounde
   ];
   for (const text of recallQuestions) {
     const reply = await handleConversation(
-      { dataRoot: root, synthesis: provider },
+      { ...ownerChat(root), synthesis: provider },
       "telegram:100",
       text,
       store,
@@ -298,7 +235,7 @@ test("handleConversation assist personal-fact routes through grounded retrieval"
   store.setMode("telegram:100", "assist");
   const { provider, converseCalls } = fakeSynthesis("Tuesday at 9am.");
   const reply = await handleConversation(
-    { dataRoot: root, synthesis: provider },
+    { ...ownerChat(root), synthesis: provider },
     "telegram:100",
     "when is my dentist appointment",
     store,
@@ -314,7 +251,7 @@ test("handleConversation assist personal-fact with no source never fabricates", 
   store.setMode("telegram:100", "assist");
   const { provider, converseCalls, requests } = fakeSynthesis("should not be used");
   const reply = await handleConversation(
-    { dataRoot: root, synthesis: provider },
+    { ...ownerChat(root), synthesis: provider },
     "telegram:100",
     "what did i note about my car",
     store,
@@ -331,7 +268,7 @@ test("handleConversation appends user and assistant turns", async () => {
   store.setMode("telegram:100", "assist");
   const { provider } = fakeSynthesis("unused");
   await handleConversation(
-    { dataRoot: root, synthesis: provider },
+    { ...ownerChat(root), synthesis: provider },
     "telegram:100",
     "hello there",
     store,
@@ -448,13 +385,13 @@ test("summarizeRecords summarizes a record and reports an empty selection", asyn
   const root = temporaryRoot();
   const note = addNote(root, { content: "a note worth summarizing" });
   const { provider } = fakeSynthesis("unused");
-  const ok = await summarizeRecords(root, { recordId: note.id }, provider);
+  const ok = await summarizeRecords(ownerChat(root), { recordId: note.id }, provider);
   assert.equal(ok.outcome, "summarized");
   assert.deepEqual(ok.recordIds, [note.id]);
   assert.match(ok.summary, /summary of 1/);
 
   const missing = await summarizeRecords(
-    root,
+    ownerChat(root),
     { recordId: "does-not-exist" },
     provider,
   );
@@ -467,7 +404,7 @@ test("summarizeRecords summarizes a recent set by type", async () => {
   addNote(root, { content: "second recent note" });
   const { provider } = fakeSynthesis("unused");
   const out = await summarizeRecords(
-    root,
+    ownerChat(root),
     { recent: { sourceTypes: ["note"], limit: 5 } },
     provider,
   );
@@ -559,6 +496,8 @@ test("parseIntent treats non-text messages as capture", () => {
     provider: "telegram",
     messageId: "2",
     workspace: { channel: "telegram", chatId: "100" },
+    chatType: "private",
+    addressed: true,
     senderId: "100",
     kind: "voice",
     attachment: { reference: "file-1" },
@@ -590,6 +529,64 @@ test("resolveTelegramConfig rejects missing token and empty allowlist", () => {
       }),
     TelegramConfigError,
   );
+});
+
+test("resolveTelegramConfig reads an optional owner id and rejects a chat name", () => {
+  const base = {
+    TELEGRAM_BOT_TOKEN: "123:abc",
+    TELEGRAM_ALLOWED_CHAT_IDS: "100",
+  };
+  assert.equal(resolveTelegramConfig(base).ownerId, undefined);
+  assert.equal(
+    resolveTelegramConfig({ ...base, TELEGRAM_OWNER_ID: " " }).ownerId,
+    undefined,
+  );
+  assert.equal(
+    resolveTelegramConfig({ ...base, TELEGRAM_OWNER_ID: " 100 " }).ownerId,
+    "100",
+  );
+  // A group id would open the owner library to a shared chat.
+  for (const value of ["-500", "@owner", "0", "1,2"]) {
+    assert.throws(
+      () => resolveTelegramConfig({ ...base, TELEGRAM_OWNER_ID: value }),
+      TelegramConfigError,
+    );
+  }
+});
+
+test("resolveTelegramConfig reads the trusted people as alias and user id", () => {
+  const base = { TELEGRAM_BOT_TOKEN: "123:abc", TELEGRAM_OWNER_ID: "100" };
+  assert.deepEqual([...resolveTelegramConfig(base).trustedPeople], []);
+  const read = resolveTelegramConfig({
+    ...base,
+    TELEGRAM_TRUSTED_PEOPLE: " Wife : 222, дружина:222 ,,son:333",
+  });
+  assert.deepEqual(
+    [...read.trustedPeople],
+    [["wife", "222"], ["дружина", "222"], ["son", "333"]],
+  );
+  for (const value of [
+    "222",
+    "wife:",
+    ":222",
+    "wife:@wife",
+    "wife:-500",
+    "wife:222:333",
+    "wife:222,Wife:333",
+    "my wife:222",
+    // Would make a refusal read as if it spoke about somebody else.
+    "owner:222",
+    "guest:222",
+    // The owner's rights are not a trusted person's.
+    "me:100",
+  ]) {
+    assert.throws(
+      () => resolveTelegramConfig({ ...base, TELEGRAM_TRUSTED_PEOPLE: value }),
+      (error: Error) =>
+        error instanceof TelegramConfigError && !/333|100|500/.test(error.message),
+      value,
+    );
+  }
 });
 
 test("resolveSynthesisConfig applies defaults and honours overrides", () => {
@@ -693,31 +690,11 @@ test("normalizeUpdate marks unhandled content unsupported", () => {
   assert.equal(sticker?.kind, "unsupported");
 });
 
-function callbackUpdate(
-  updateId: number,
-  chatId: number,
-  data: string,
-): unknown {
-  return {
-    update_id: updateId,
-    callback_query: {
-      id: `cb-${updateId}`,
-      from: { id: chatId },
-      message: {
-        message_id: updateId * 10,
-        chat: { id: chatId, type: "private" },
-        date: 1750000000,
-      },
-      data,
-    },
-  };
-}
-
 test("sendReply attaches an inline keyboard when actions are present", async () => {
   const bodies: string[] = [];
   const fetch: FetchLike = (_url, init) => {
     if (init?.body !== undefined) {
-      bodies.push(String(init.body));
+      bodies.push(textBody(init));
     }
     return Promise.resolve(jsonResponse({ ok: true }));
   };
@@ -809,7 +786,8 @@ test("provider polls with the stored offset and filters the allowlist", async ()
   });
   const messages = await provider.poll(0);
   assert.equal(messages.length, 1);
-  assert.equal(messages[0]?.text, "ok");
+  const [message] = messages;
+  assert.equal(message?.kind === "text" ? message.text : undefined, "ok");
   assert.ok(calls.some((url) => url.includes("offset=13")));
 });
 
@@ -854,7 +832,7 @@ test("answerQuestion synthesises from a matching local record", async () => {
     content: "The spare key is under the blue flowerpot.",
   });
   const { provider, requests } = fakeSynthesis("It is under the blue flowerpot.");
-  const result = await answerQuestion(root, "where is the spare key", provider);
+  const result = await answerQuestion(ownerChat(root), "where is the spare key", provider);
   assert.equal(result.outcome, "answered");
   assert.equal(requests.length, 1);
   assert.ok(result.citations.some((c) => c.recordId === note.id));
@@ -866,88 +844,11 @@ test("answerQuestion reports no-sources without calling the model", async () => 
   const root = temporaryRoot();
   addNote(root, { content: "totally unrelated content about gardening" });
   const { provider, requests } = fakeSynthesis("should not be used");
-  const result = await answerQuestion(root, "quantum chromodynamics", provider);
+  const result = await answerQuestion(ownerChat(root), "quantum chromodynamics", provider);
   assert.equal(result.outcome, "no-sources");
   assert.equal(requests.length, 0);
   assert.match(formatAnswerReply(result), /couldn't find|could not find/i);
 });
-
-function wavBytes(): Uint8Array {
-  const bytes = Buffer.alloc(44);
-  bytes.write("RIFF", 0);
-  bytes.writeUInt32LE(36, 4);
-  bytes.write("WAVE", 8);
-  bytes.write("fmt ", 12);
-  bytes.writeUInt32LE(16, 16);
-  bytes.writeUInt16LE(1, 20);
-  bytes.writeUInt16LE(1, 22);
-  bytes.writeUInt32LE(16_000, 24);
-  bytes.writeUInt32LE(32_000, 28);
-  bytes.writeUInt16LE(2, 32);
-  bytes.writeUInt16LE(16, 34);
-  bytes.write("data", 36);
-  bytes.writeUInt32LE(0, 40);
-  return bytes;
-}
-
-function canonicalWav(): Buffer {
-  const bytes = Buffer.from(wavBytes());
-  bytes.writeUInt16LE(1, 20);
-  return bytes;
-}
-
-/** A messaging provider stub whose download returns fixed bytes. */
-function downloadProvider(bytes: Uint8Array): MessagingProvider {
-  return {
-    poll: () => Promise.resolve([]),
-    sendReply: () => Promise.resolve(),
-    downloadAttachment: () => Promise.resolve(bytes),
-    acknowledge: () => Promise.resolve(),
-  };
-}
-
-/** Build AudioProcessingOptions backed by deterministic fake subprocesses. */
-function fakeAudioOptions(root: string, transcript: string): AudioProcessingOptions {
-  const temporaryRoot = join(root, "temporary");
-  const modelPath = join(root, "model.bin");
-  writeFileSync(modelPath, "model fixture");
-  return {
-    normalizer: {
-      ffmpegCommand: "ffmpeg",
-      temporaryRoot,
-      runProcess: (_command, args) => {
-        writeFileSync(args[16] ?? "", canonicalWav());
-        return { status: 0, stderr: "" };
-      },
-    },
-    transcriber: {
-      whisperCommand: "whisper-cli",
-      whisperVersion: "fake 1.0",
-      modelPath,
-      temporaryRoot,
-      runProcess: (_command, args) => {
-        writeFileSync(`${args[8]}.txt`, transcript);
-        return { status: 0, stderr: "" };
-      },
-    },
-  };
-}
-
-function inboundFor(
-  kind: InboundMessage["kind"],
-  extra: Partial<InboundMessage>,
-): InboundMessage {
-  return {
-    provider: "telegram",
-    messageId: "55",
-    workspace: { channel: "telegram", chatId: "100" },
-    senderId: "100",
-    kind,
-    timestamp: "2026-06-23T00:00:00.000Z",
-    cursor: "55",
-    ...extra,
-  };
-}
 
 test("captureMessage stores a text note with Telegram provenance", async () => {
   const root = temporaryRoot();
@@ -1004,7 +905,7 @@ test("captureMessage reports a duplicate text capture", async () => {
   };
   await captureMessage(inboundFor("text", { text: "same body" }), deps);
   const second = await captureMessage(
-    inboundFor("text", { text: "same body", messageId: "56", cursor: "56" }),
+    inboundFor("text", { text: "same body", cursor: "56" }),
     deps,
   );
   assert.equal(second.status, "duplicate");
@@ -1018,7 +919,10 @@ test("captureMessage transcribes a voice note so its transcript is searchable", 
       dataRoot: root,
       tempRoot: join(root, "tmp"),
       provider: downloadProvider(wavBytes()),
-      audio: fakeAudioOptions(root, "remember the umbrella"),
+      transcription: inlineTranscription(
+        root,
+        fakeAudioOptions(root, "remember the umbrella"),
+      ),
     },
   );
   assert.equal(result.status, "captured");
@@ -1029,46 +933,6 @@ test("captureMessage transcribes a voice note so its transcript is searchable", 
   assert.ok(hits.some((hit) => hit.recordId === result.recordId));
 });
 
-/** Stateful fake provider: messages stay pending until acknowledged. */
-class FakeAssistantProvider implements MessagingProvider {
-  private pending: InboundMessage[];
-  readonly sent: OutboundReply[] = [];
-  readonly acked: string[] = [];
-  ackShouldThrow = false;
-  private readonly bytes: Uint8Array;
-  downloadShouldThrow = false;
-
-  constructor(messages: InboundMessage[], bytes: Uint8Array = new Uint8Array()) {
-    this.pending = [...messages];
-    this.bytes = bytes;
-  }
-
-  poll(): Promise<InboundMessage[]> {
-    return Promise.resolve([...this.pending]);
-  }
-
-  sendReply(reply: OutboundReply): Promise<void> {
-    this.sent.push(reply);
-    return Promise.resolve();
-  }
-
-  downloadAttachment(): Promise<Uint8Array> {
-    if (this.downloadShouldThrow) {
-      return Promise.reject(new Error("network down"));
-    }
-    return Promise.resolve(this.bytes);
-  }
-
-  acknowledge(cursor: string): Promise<void> {
-    if (this.ackShouldThrow) {
-      return Promise.reject(new Error("crash before ack persisted"));
-    }
-    this.pending = this.pending.filter((message) => message.cursor !== cursor);
-    this.acked.push(cursor);
-    return Promise.resolve();
-  }
-}
-
 function assistantDeps(
   root: string,
   provider: MessagingProvider,
@@ -1078,7 +942,11 @@ function assistantDeps(
     dataRoot: root,
     tempRoot: join(root, "tmp"),
     provider,
-    synthesis,
+    models: onlyLocal(synthesis),
+    memory: createChatMemory(root),
+    people: createPeople(root, { ownerId: "100" }),
+    chats: createChatRegistry(root),
+    sleep: () => Promise.resolve(),
   };
 }
 
@@ -1184,10 +1052,14 @@ test("processMessage handles a view callback and acknowledges the tap", async ()
   const note = addNote(root, { content: "callback target content" });
   const acked: string[] = [];
   const provider: MessagingProvider = {
+    maxReplyLength: 4_096,
     poll: () => Promise.resolve([]),
     sendReply: () => Promise.resolve(),
+    sendFile: () => Promise.resolve(),
     downloadAttachment: () => Promise.resolve(new Uint8Array()),
     acknowledge: () => Promise.resolve(),
+    leaveChat: () => Promise.resolve(),
+    ...unknownMembers,
     answerCallback: (id) => {
       acked.push(id);
       return Promise.resolve();
@@ -1249,13 +1121,15 @@ test("an unacknowledged message is redelivered without duplicating the record", 
   provider.ackShouldThrow = true;
   await assert.rejects(runAssistantOnce(deps));
   assert.equal(searchRecords(root, '"redelivered"').length, 1);
+  assert.equal(provider.sent.length, 0);
 
   provider.ackShouldThrow = false;
   await runAssistantOnce(deps);
   assert.deepEqual(provider.acked, ["72"]);
-  // The record was committed once; redelivery reported it as a duplicate.
+  // Committed once and answered once, as if it had come only once.
   assert.equal(searchRecords(root, '"redelivered"').length, 1);
-  assert.match(provider.sent[1]?.text ?? "", /[Aa]lready captured/);
+  assert.equal(provider.sent.length, 1);
+  assert.match(provider.sent[0]?.text ?? "", /Captured note/);
 });
 
 test("a command-looking message is captured as a note, not executed", async () => {
@@ -1284,6 +1158,36 @@ test("runAssistant stops when the control predicate is set", async () => {
     },
   });
   assert.ok(ticks >= 2);
+});
+
+test("runAssistant tells when the connection is lost and when it is back", async () => {
+  const root = temporaryRoot();
+  const { provider: synthesis } = fakeSynthesis("unused");
+  const waits: number[] = [];
+  class UnsteadyProvider extends FakeAssistantProvider {
+    override poll(seconds = -1): Promise<InboundUpdate[]> {
+      waits.push(seconds);
+      return waits.length === 2
+        ? Promise.reject(new Error("network down"))
+        : super.poll();
+    }
+  }
+  const bot: boolean[] = [];
+  await runAssistant(
+    {
+      ...assistantDeps(root, new UnsteadyProvider([]), synthesis),
+      pollTimeoutSeconds: 20,
+      health: (part, isWell) => {
+        if (part === "bot") {
+          bot.push(isWell);
+        }
+      },
+    },
+    { stop: () => waits.length === 3 },
+  );
+  assert.deepEqual(bot, [true, false, true]);
+  // Without a connection, a poll must tell at once instead of waiting for a message.
+  assert.deepEqual(waits, [0, 20, 0]);
 });
 
 test("collectTelegramDiagnostics reports ready when token, allowlist, and model are present", async () => {
@@ -1324,6 +1228,94 @@ test("collectTelegramDiagnostics is not ready without a token or a pulled model"
   assert.equal(noModel.modelPresent, false);
   assert.equal(noModel.ready, false);
 
+  // A missing owner is reported, because it hides the owner library.
+  assert.ok(noModel.summary.some((line) => line.includes("TELEGRAM_OWNER_ID")));
+
   // No secret value leaks into the human-readable summary.
   assert.ok(noModel.summary.every((line) => !line.includes("123:abc")));
+});
+
+test("resolveTimeZone uses the setting, else the system zone, and refuses a wrong name", () => {
+  assert.equal(resolveTimeZone({ PAIOS_TIME_ZONE: " Europe/Kyiv " }), "Europe/Kyiv");
+  const system = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  assert.equal(resolveTimeZone({}), system);
+  assert.equal(resolveTimeZone({ PAIOS_TIME_ZONE: "" }), system);
+  assert.throws(
+    () => resolveTimeZone({ PAIOS_TIME_ZONE: "Europe/Atlantis" }),
+    /PAIOS_TIME_ZONE/,
+  );
+});
+
+test("collectTelegramDiagnostics shows the time zone and refuses a wrong one", async () => {
+  const diagnose = (
+    zone: string,
+  ): ReturnType<typeof collectTelegramDiagnostics> =>
+    collectTelegramDiagnostics(
+      {
+        TELEGRAM_BOT_TOKEN: "123:abc",
+        TELEGRAM_OWNER_ID: "100",
+        PAIOS_TIME_ZONE: zone,
+      },
+      scriptedFetch([
+        {
+          match: "/api/tags",
+          respond: () => jsonResponse({ models: [{ name: "llama3.1:8b" }] }),
+        },
+      ]).fetch,
+    );
+  const good = await diagnose("Europe/Kyiv");
+  assert.equal(good.ready, true);
+  assert.ok(good.summary.includes("Time zone: Europe/Kyiv"));
+  const bad = await diagnose("Europe/Atlantis");
+  assert.equal(bad.ready, false);
+  assert.ok(bad.summary.some((line) => line.startsWith("Problem: PAIOS_TIME_ZONE")));
+});
+
+test("collectTelegramDiagnostics names the setting that is wrong", async () => {
+  const { fetch } = scriptedFetch([
+    { match: "/api/tags", respond: () => jsonResponse({ models: [] }) },
+  ]);
+  const badOwner = await collectTelegramDiagnostics(
+    {
+      TELEGRAM_BOT_TOKEN: "123:abc",
+      TELEGRAM_ALLOWED_CHAT_IDS: "100",
+      TELEGRAM_OWNER_ID: "-500",
+    },
+    fetch,
+  );
+  assert.equal(badOwner.ready, false);
+  assert.ok(
+    badOwner.summary.includes(
+      "Problem: TELEGRAM_OWNER_ID must be one numeric Telegram user id.",
+    ),
+  );
+  assert.ok(badOwner.summary.every((line) => !line.includes("123:abc")));
+  // The token is fine and must not be blamed.
+  assert.ok(badOwner.summary.every((line) => !line.includes("BOT_TOKEN")));
+});
+
+test("collectTelegramDiagnostics is not ready while the machine has a problem", async () => {
+  const environment = {
+    TELEGRAM_BOT_TOKEN: "123:abc",
+    TELEGRAM_OWNER_ID: "100",
+    PAIOS_TIME_ZONE: "Europe/Kyiv",
+  };
+  const { fetch } = scriptedFetch([
+    {
+      match: "/api/tags",
+      respond: () => jsonResponse({ models: [{ name: "llama3.1:8b" }] }),
+    },
+  ]);
+  const machine = {
+    problems: ["The disk is full."],
+    notices: ["Voice messages: not transcribed"],
+    summary: ["Charts: ready"],
+  };
+  const result = await collectTelegramDiagnostics(environment, fetch, machine);
+  assert.equal(result.ready, false);
+  assert.deepEqual(result.problems, ["The disk is full."]);
+  assert.ok(result.summary.includes("Problem: The disk is full."));
+  assert.ok(result.summary.includes("Charts: ready"));
+  assert.ok(result.summary.includes("Voice messages: not transcribed"));
+  assert.equal(result.summary.at(-1), "Assistant: not ready");
 });

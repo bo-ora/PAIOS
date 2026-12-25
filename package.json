@@ -7,18 +7,26 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "node --eval \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
     "benchmark:audio": "node --eval \"require('node:fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node .test-dist/tests/paios/audio-benchmark.js",
-    "lint": "eslint src tests/paios",
-    "test": "node --eval \"require('node:fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node --test .test-dist/tests/paios/*.test.js",
+    "build": "node --eval \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "lint": "eslint src tests/paios tests/assistant tests/support",
+    "lint:features": "tsc -p tsconfig.test.json && node .test-dist/tests/support/lint-features.js",
+    "test": "node --eval \"require('node:fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node --test .test-dist/tests/paios/*.test.js .test-dist/tests/assistant/*.test.js .test-dist/tests/support/*.test.js",
     "test:audio-integration": "node --eval \"require('node:fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node --test .test-dist/tests/paios/audio-real.integration.js",
+    "test:model-integration": "node --eval \"require('node:fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node --test .test-dist/tests/paios/model-tools.integration.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit"
   },
   "devDependencies": {
+    "@cucumber/gherkin": "43.1.2",
+    "@cucumber/messages": "35.0.0",
     "@eslint/js": "^9.39.4",
     "@types/node": "^24.0.0",
     "eslint": "^9.39.4",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.61.1"
+  },
+  "dependencies": {
+    "@resvg/resvg-wasm": "2.6.2",
+    "dejavu-fonts-ttf": "2.37.3"
   }
 }

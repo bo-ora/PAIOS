@@ -1,152 +1,288 @@
 import type { KnowledgeSourceType } from "../types.js";
-import { getRecord, listRecords, searchRecords } from "../knowledge/records.js";
+import type {
+  ChatRecord,
+  ScopedMemory,
+  TimeRange,
+} from "../knowledge/chat-memory.js";
+import {
+  KnowledgeInputError,
+  type RecordListItem,
+} from "../knowledge/records.js";
 import {
   toSearchQuery,
   type AnswerSynthesisProvider,
-  type RetrievedRecord,
+  type KnownPreferences,
   type SynthesisOutcome,
 } from "../synthesis/provider.js";
+import { systemTimeZone } from "../time-zone.js";
 import type { DialogueStore } from "./dialogue.js";
+import {
+  timeOf,
+  toCitation,
+  toRetrieved,
+  withSources,
+  type Citation,
+} from "./sources.js";
 
 /**
- * Source-backed ask orchestration (ADR-0006): retrieve with Phase 1 lexical
- * search, synthesise only from the retrieved local records, and always surface
- * the underlying sources so traceability does not depend on the model's text.
+ * Source-backed ask orchestration (ADR-0006): retrieve with lexical search
+ * inside the asking chat's scope (ADR-0009 §1), synthesise only from the
+ * retrieved local records, and always surface the underlying sources so
+ * traceability does not depend on the model's text.
  */
-
-export interface Citation {
-  recordId: string;
-  sourceReference: string;
-  title: string | null;
-}
 
 export interface AskResult {
   outcome: SynthesisOutcome;
   answer: string;
+  /** Oldest first. */
   citations: Citation[];
+  /** False when the answer names no source and the citations are what was found. */
+  namesSources: boolean;
 }
 
 export const maxAskSources = 5;
 
-export async function answerQuestion(
-  dataRoot: string,
+/**
+ * Messages read before and after each found one. The answer often lies next to
+ * the words of the question: "We stay four nights" says nothing of a hotel.
+ */
+const neighbourCount = 2;
+/** Neighbours are context, so a long one must not crowd out what was found. */
+const maxNeighbourCharacters = 4_000;
+
+function withNeighbours(chat: ScopedMemory, found: ChatRecord[]): ChatRecord[] {
+  const gathered = new Map(found.map((record) => [record.id, record]));
+  let room = maxNeighbourCharacters;
+  for (const { id } of found) {
+    for (const near of chat.memory.neighbours(chat.scope, id, neighbourCount)) {
+      const { length } = near.normalizedText;
+      if (!gathered.has(near.id) && length <= room) {
+        gathered.set(near.id, near);
+        room -= length;
+      }
+    }
+  }
+  return [...gathered.values()].sort(
+    (one, other) => Date.parse(timeOf(one)) - Date.parse(timeOf(other)),
+  );
+}
+
+const noSources: AskResult = {
+  outcome: "no-sources",
+  answer: "",
+  citations: [],
+  namesSources: false,
+};
+
+/**
+ * What the chat holds on a question: the records found, and with them, oldest
+ * first, the messages around them that a model needs to understand them.
+ * `found` starts with the best match; `total` counts all that matched.
+ */
+export function findRecords(
+  chat: ScopedMemory,
   question: string,
-  provider: AnswerSynthesisProvider,
-): Promise<AskResult> {
+  limit = maxAskSources,
+): { found: ChatRecord[]; supplied: ChatRecord[]; total: number } {
+  const nothing = { found: [], supplied: [], total: 0 };
   const query = toSearchQuery(question);
   if (query.length === 0) {
-    return { outcome: "no-sources", answer: "", citations: [] };
+    return nothing;
   }
 
   let hits;
   try {
-    hits = searchRecords(dataRoot, query);
-  } catch {
-    // An unparseable query yields no usable sources rather than an error.
-    return { outcome: "no-sources", answer: "", citations: [] };
-  }
-  if (hits.length === 0) {
-    return { outcome: "no-sources", answer: "", citations: [] };
-  }
-
-  const retrieved: RetrievedRecord[] = [];
-  for (const hit of hits.slice(0, maxAskSources)) {
-    const record = getRecord(dataRoot, hit.recordId);
-    if (record !== null) {
-      retrieved.push({
-        recordId: record.id,
-        title: record.title,
-        sourceReference: record.sourceReference,
-        text: record.normalizedText,
-      });
+    hits = chat.memory.search(chat.scope, query);
+  } catch (error) {
+    // An unparseable query yields no usable sources rather than an error. A
+    // storage failure must not look like an empty memory.
+    if (!(error instanceof KnowledgeInputError)) {
+      throw error;
     }
-  }
-  if (retrieved.length === 0) {
-    return { outcome: "no-sources", answer: "", citations: [] };
+    return nothing;
   }
 
-  const result = await provider.synthesize({ question, records: retrieved });
-  const citedIds =
-    result.citedRecordIds.length > 0
-      ? result.citedRecordIds
-      : retrieved.map((record) => record.recordId);
-  const citations: Citation[] = retrieved
-    .filter((record) => citedIds.includes(record.recordId))
-    .map((record) => ({
-      recordId: record.recordId,
-      sourceReference: record.sourceReference,
-      title: record.title,
-    }));
+  const found = hits
+    .slice(0, limit)
+    .map((hit) => chat.memory.get(chat.scope, hit.recordId))
+    .filter((record) => record !== null);
+  return { found, supplied: withNeighbours(chat, found), total: hits.length };
+}
 
-  return { outcome: result.outcome, answer: result.answer, citations };
+/** What is known of the people of the chat, with the source of each entry. */
+export interface SuppliedPreferences extends KnownPreferences {
+  citations: Citation[];
+}
+
+export async function answerQuestion(
+  chat: ScopedMemory,
+  question: string,
+  provider: AnswerSynthesisProvider,
+  timeZone = systemTimeZone(),
+  preferences?: SuppliedPreferences,
+): Promise<AskResult> {
+  const { found, supplied } = findRecords(chat, question);
+  const known = preferences?.citations ?? [];
+  if (found.length === 0 && known.length === 0) {
+    return noSources;
+  }
+  const result = await provider.synthesize({
+    question,
+    records: supplied.map((record) => toRetrieved(record, timeZone)),
+    ...(preferences === undefined ? {} : { preferences }),
+  });
+  const namesSources = result.citedRecordIds.length > 0;
+  if (found.length === 0 && !namesSources) {
+    // The preferences had nothing to do with the question.
+    return noSources;
+  }
+  const cited = namesSources
+    ? result.citedRecordIds
+    : found.map((record) => record.id);
+  return {
+    outcome: result.outcome,
+    answer: result.answer,
+    citations: [
+      ...supplied.map((record) => toCitation(record, timeZone)),
+      // One message may have taught several, and may be among the records.
+      ...known.filter(
+        ({ recordId }, index) =>
+          !supplied.some(({ id }) => id === recordId) &&
+          known.findIndex((other) => other.recordId === recordId) === index,
+      ),
+    ].filter(({ recordId }) => cited.includes(recordId)),
+    namesSources,
+  };
 }
 
 export type SummarizeSelector =
   | { recordId: string }
-  | { recent: { sourceTypes?: KnowledgeSourceType[]; limit?: number } };
+  | { recent: { sourceTypes?: KnowledgeSourceType[]; limit?: number } }
+  | { range: TimeRange; sourceTypes?: KnowledgeSourceType[] };
 
 export interface SummarizeOutcome {
-  outcome: "summarized" | "no-records";
+  /** `too-long`: there are records, but none fits into one summary. */
+  outcome: "summarized" | "no-records" | "too-long";
   summary: string;
   recordIds: string[];
+  /** The summarized records, oldest first. */
+  citations: Citation[];
+  /** How many records of the period were left out, and of how many. */
+  leftOut: number;
+  total: number;
 }
 
 export const maxSummarizeSources = 5;
 
-function toRetrieved(
-  dataRoot: string,
-  recordId: string,
-): RetrievedRecord | null {
-  const record = getRecord(dataRoot, recordId);
-  if (record?.state !== "ready") {
-    return null;
-  }
-  return {
-    recordId: record.id,
-    title: record.title,
-    sourceReference: record.sourceReference,
-    text: record.normalizedText,
-  };
+/**
+ * What a summary of a period may read. It fits the model's context window also
+ * in Ukrainian, at about two characters per token, headings included.
+ */
+export const maxPeriodCharacters = 10_000;
+const headingCharacters = 100;
+
+/** The newest records that fit, oldest first. */
+function withinBudget(records: ChatRecord[]): ChatRecord[] {
+  let room = maxPeriodCharacters;
+  return [...records]
+    .reverse()
+    .filter((record) => {
+      const cost = record.normalizedText.length + headingCharacters;
+      const fits = cost <= room;
+      room -= fits ? cost : 0;
+      return fits;
+    })
+    .reverse();
+}
+
+/** "Notes" covers chat messages too: to a person both are what was written. */
+function writtenTypes(types: KnowledgeSourceType[]): KnowledgeSourceType[] {
+  return types.includes("note") ? [...types, "message"] : types;
+}
+
+/** The newest records people put into the chat, without what they asked the bot. */
+export function recentRecords(
+  chat: ScopedMemory,
+  filter: { sourceTypes?: KnowledgeSourceType[]; limit?: number },
+): RecordListItem[] {
+  const { sourceTypes, limit } = filter;
+  return chat.memory.list(chat.scope, {
+    statementsOnly: true,
+    ...(sourceTypes === undefined
+      ? {}
+      : { sourceTypes: writtenTypes(sourceTypes) }),
+    ...(limit === undefined ? {} : { limit }),
+  });
+}
+
+function readyRecord(chat: ScopedMemory, id: string): ChatRecord | null {
+  const record = chat.memory.get(chat.scope, id);
+  return record?.state === "ready" ? record : null;
 }
 
 /**
- * Summarize selected records (ADR-0008, Phase 3 B): a specific record by id, or
- * a recent set by type. Returns no-records when the selection is empty rather
- * than calling the model. Nothing is persisted.
+ * Summarize selected records (ADR-0008, Phase 3 B): a specific record by id, a
+ * recent set by type, or everything said in a period, read by time. Returns
+ * no-records when the selection is empty rather than calling the model. Nothing
+ * is persisted.
  */
 export async function summarizeRecords(
-  dataRoot: string,
+  chat: ScopedMemory,
   selector: SummarizeSelector,
   provider: AnswerSynthesisProvider,
+  timeZone = systemTimeZone(),
 ): Promise<SummarizeOutcome> {
-  const records: RetrievedRecord[] = [];
-  if ("recordId" in selector) {
-    const retrieved = toRetrieved(dataRoot, selector.recordId);
-    if (retrieved !== null) {
-      records.push(retrieved);
-    }
+  let selected: ChatRecord[];
+  let records: ChatRecord[];
+  if ("range" in selector) {
+    selected = chat.memory.between(
+      chat.scope,
+      selector.range,
+      writtenTypes(selector.sourceTypes ?? []),
+    );
+    records = withinBudget(selected);
   } else {
-    const items = listRecords(dataRoot, {
-      ...(selector.recent.sourceTypes === undefined
-        ? {}
-        : { sourceTypes: selector.recent.sourceTypes }),
-      limit: selector.recent.limit ?? maxSummarizeSources,
-    });
-    for (const item of items.slice(0, maxSummarizeSources)) {
-      const retrieved = toRetrieved(dataRoot, item.id);
-      if (retrieved !== null) {
-        records.push(retrieved);
-      }
-    }
+    const ids =
+      "recordId" in selector
+        ? [selector.recordId]
+        : recentRecords(chat, {
+            ...selector.recent,
+            limit: Math.min(
+              selector.recent.limit ?? maxSummarizeSources,
+              maxSummarizeSources,
+            ),
+          })
+            .map((item) => item.id)
+            .reverse();
+    selected = ids
+      .map((id) => readyRecord(chat, id))
+      .filter((record) => record !== null);
+    records = selected;
   }
+  const counts = {
+    leftOut: selected.length - records.length,
+    total: selected.length,
+  };
   if (records.length === 0) {
-    return { outcome: "no-records", summary: "", recordIds: [] };
+    return {
+      outcome: selected.length === 0 ? "no-records" : "too-long",
+      summary: "",
+      recordIds: [],
+      citations: [],
+      ...counts,
+    };
   }
-  const result = await provider.summarize({ records });
+  const result = await provider.summarize({
+    records: records.map((record) => toRetrieved(record, timeZone)),
+  });
   return {
     outcome: "summarized",
     summary: result.summary,
     recordIds: result.recordIds,
+    citations: records
+      .filter((record) => result.recordIds.includes(record.id))
+      .map((record) => toCitation(record, timeZone)),
+    ...counts,
   };
 }
 
@@ -166,9 +302,12 @@ export async function summarizeRecords(
 const personalFactPattern =
   /\b(my|mine)\b|\b(do|does|did)\s+i\s+(have|had|noted?|recorded?|saved?|wrote|written|said|mentioned?|told|logged?|captured?)\b|\bi\s+(noted|recorded|saved|wrote|said|mentioned|told|logged|captured)\b|\b(have|has|had)\s+i\b/i;
 
-export interface ConversationDeps {
-  dataRoot: string;
+export interface ConversationDeps extends ScopedMemory {
   synthesis: AnswerSynthesisProvider;
+  /** Defaults to the system zone. */
+  timeZone?: string;
+  /** Absent where none may be used, or none is known. */
+  preferences?: SuppliedPreferences;
 }
 
 /**
@@ -188,15 +327,33 @@ export async function handleConversation(
   const mode = store.getMode(key);
   let reply: string;
   if (mode === "grounded") {
-    const result = await answerQuestion(deps.dataRoot, question, deps.synthesis);
+    const result = await answerQuestion(
+      deps,
+      question,
+      deps.synthesis,
+      deps.timeZone,
+      deps.preferences,
+    );
     reply = formatAnswerReply(result);
   } else if (personalFactPattern.test(question)) {
-    const result = await answerQuestion(deps.dataRoot, question, deps.synthesis);
+    const result = await answerQuestion(
+      deps,
+      question,
+      deps.synthesis,
+      deps.timeZone,
+      deps.preferences,
+    );
     reply = `[assist · grounded lookup]\n${formatAnswerReply(result)}`;
   } else {
     // Exclude the just-appended user turn; it is passed as `message`.
     const context = store.recentTurns(key).slice(0, -1);
-    const result = await deps.synthesis.converse({ message: question, context });
+    const result = await deps.synthesis.converse({
+      message: question,
+      context,
+      ...(deps.preferences === undefined
+        ? {}
+        : { preferences: deps.preferences }),
+    });
     reply = `[assist] ${result.reply}`;
   }
   store.appendTurn(key, { role: "assistant", text: reply, at: Date.now() });
@@ -205,20 +362,16 @@ export async function handleConversation(
 
 export function formatAnswerReply(result: AskResult): string {
   if (result.outcome === "no-sources") {
-    return "I couldn't find anything in your knowledge base about that.";
+    return "I couldn't find anything about that in this chat's memory.";
   }
   if (result.outcome === "refused" || result.answer.trim().length === 0) {
     return "I couldn't answer that from your stored knowledge.";
   }
-  const sources = result.citations
-    .map(
-      (citation) =>
-        `- ${citation.recordId}${
-          citation.title === null ? "" : ` — ${citation.title}`
-        }`,
-    )
-    .join("\n");
-  return sources.length === 0
-    ? result.answer
-    : `${result.answer}\n\nSources:\n${sources}`;
+  return withSources(
+    result.answer,
+    result.citations,
+    result.namesSources
+      ? undefined
+      : "what the search found; the answer names none",
+  );
 }

@@ -11,9 +11,14 @@ import type {
   MediaDescriptor,
 } from "../types.js";
 import { openKnowledgeDatabase } from "./database.js";
+import {
+  findMessageRecordId,
+  insertMessageSource,
+  type MessageDetails,
+} from "./message-sources.js";
 import { writeManagedSource } from "./source-files.js";
 
-interface RecordRow {
+export interface RecordRow {
   id: string;
   source_type: KnowledgeRecord["sourceType"];
   title: string | null;
@@ -39,11 +44,11 @@ export class DuplicateKnowledgeError extends Error {
   }
 }
 
-function checksum(content: string | Uint8Array): string {
+export function checksum(content: string | Uint8Array): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
-function normalizeText(content: string): string {
+export function normalizeText(content: string): string {
   return content
     .replace(/^\uFEFF/, "")
     .replace(/\r\n?/g, "\n")
@@ -63,7 +68,7 @@ function parseExternalReference(
   return parsed as Record<string, string>;
 }
 
-function rowToRecord(row: RecordRow): KnowledgeRecord {
+export function rowToRecord(row: RecordRow): KnowledgeRecord {
   const externalReference = parseExternalReference(row.external_reference_json);
   return {
     id: row.id,
@@ -96,31 +101,38 @@ function rowToRecord(row: RecordRow): KnowledgeRecord {
   };
 }
 
-function selectById(database: DatabaseSync, id: string): RecordRow | undefined {
+/** What `rowToRecord` needs. The names are told apart from a joined table's. */
+export const recordColumns = `
+  records.id, records.source_type, records.title, records.source_reference,
+  records.captured_at, records.state, records.normalized_text,
+  records.source_adapter, records.external_reference_json,
+  records.original_name, records.claimed_mime_type,
+  records.detected_media_type, records.byte_length,
+  records.detected_container, records.detected_codec, records.checksum,
+  records.error_message
+`;
+
+export function selectById(database: DatabaseSync, id: string): RecordRow | undefined {
   return database
     .prepare(`
-      SELECT id, source_type, title, source_reference, captured_at, state,
-             normalized_text, source_adapter, external_reference_json,
-             original_name, claimed_mime_type, detected_media_type, byte_length,
-             detected_container, detected_codec, checksum, error_message
+      SELECT ${recordColumns}
       FROM records
       WHERE id = ?
     `)
     .get(id) as RecordRow | undefined;
 }
 
-function selectByChecksum(
+/** Only records without a chat: a chat deduplicates by message identity. */
+function selectLibraryByChecksum(
   database: DatabaseSync,
   value: string,
 ): RecordRow | undefined {
   return database
     .prepare(`
-      SELECT id, source_type, title, source_reference, captured_at, state,
-             normalized_text, source_adapter, external_reference_json,
-             original_name, claimed_mime_type, detected_media_type, byte_length,
-             detected_container, detected_codec, checksum, error_message
+      SELECT ${recordColumns}
       FROM records
       WHERE checksum = ?
+        AND id NOT IN (SELECT record_id FROM message_sources)
     `)
     .get(value) as RecordRow | undefined;
 }
@@ -132,7 +144,11 @@ export interface AddNoteInput {
 
 export interface CaptureProvenance {
   adapter: string;
+  /** Naming a `chatId` makes the record belong to that chat. */
   externalReference?: Record<string, string>;
+  author?: { id: string; name?: string };
+  /** ISO 8601. Defaults to the capture time. */
+  sentAt?: string;
 }
 
 interface CaptureManagedInput {
@@ -149,7 +165,35 @@ interface CaptureManagedInput {
   detectedContainer?: string;
   detectedCodec?: string;
   sourceExternalReference?: Record<string, string>;
+  message?: MessageDetails;
   finalState?: Extract<KnowledgeRecord["state"], "pending" | "ready">;
+}
+
+/** The chat message behind a capture, or undefined for the owner library. */
+function messageFor(
+  provenance: CaptureProvenance,
+): MessageDetails | undefined {
+  const reference = provenance.externalReference;
+  if (reference?.channel === undefined && reference?.chatId === undefined) {
+    return undefined;
+  }
+  const { channel, chatId, threadId, messageId } = reference;
+  // Without all three the record would fall into the owner library, or could
+  // not be recognized when it is delivered again.
+  if (!channel || !chatId || !messageId) {
+    throw new Error("A record from a chat needs its full message identity.");
+  }
+  return {
+    channel,
+    chatId,
+    ...(threadId === undefined ? {} : { threadId }),
+    messageId,
+    authorId: provenance.author?.id ?? null,
+    authorName: provenance.author?.name ?? null,
+    sentAt: new Date(provenance.sentAt ?? Date.now()).toISOString(),
+    origin: "live",
+    role: "statement",
+  };
 }
 
 function applyProvenance(
@@ -159,13 +203,27 @@ function applyProvenance(
   if (provenance === undefined) {
     return input;
   }
+  const message = messageFor(provenance);
   return {
     ...input,
+    ...(message === undefined ? {} : { message }),
     sourceAdapter: provenance.adapter,
     ...(provenance.externalReference === undefined
       ? {}
       : { sourceExternalReference: provenance.externalReference }),
   };
+}
+
+function selectExisting(
+  database: DatabaseSync,
+  message: MessageDetails | undefined,
+  contentChecksum: string,
+): RecordRow | undefined {
+  if (message === undefined) {
+    return selectLibraryByChecksum(database, contentChecksum);
+  }
+  const id = findMessageRecordId(database, message);
+  return id === undefined ? undefined : selectById(database, id);
 }
 
 function captureManagedSource(
@@ -176,7 +234,11 @@ function captureManagedSource(
   const connection = openKnowledgeDatabase(dataRoot);
 
   try {
-    const existing = selectByChecksum(connection.database, contentChecksum);
+    const existing = selectExisting(
+      connection.database,
+      input.message,
+      contentChecksum,
+    );
     if (existing?.state === "ready") {
       throw new DuplicateKnowledgeError(existing.id);
     }
@@ -223,6 +285,9 @@ function captureManagedSource(
             input.sourceBytes.byteLength,
             contentChecksum,
           );
+        if (input.message !== undefined) {
+          insertMessageSource(connection.database, id, input.message);
+        }
         connection.database.exec("COMMIT");
       } catch (error) {
         connection.database.exec("ROLLBACK");
@@ -241,6 +306,7 @@ function captureManagedSource(
               detected_container = ?,
               detected_codec = ?,
               byte_length = ?,
+              checksum = ?,
               state = 'pending',
               error_message = NULL
           WHERE id = ?
@@ -257,6 +323,7 @@ function captureManagedSource(
           input.detectedContainer ?? null,
           input.detectedCodec ?? null,
           input.sourceBytes.byteLength,
+          contentChecksum,
           id,
         );
     }
@@ -543,7 +610,7 @@ export function addAudio(
   );
 }
 
-interface SearchRow {
+export interface SearchRow {
   id: string;
   title: string | null;
   source_type: KnowledgeSourceType;
@@ -551,6 +618,32 @@ interface SearchRow {
   source_reference: string;
   captured_at: string;
   rank: number;
+}
+
+export function rowToSearchResult(
+  row: SearchRow,
+  index: number,
+): KnowledgeSearchResult {
+  return {
+    position: index + 1,
+    recordId: row.id,
+    title: row.title,
+    sourceType: row.source_type,
+    excerpt: row.excerpt,
+    sourceReference: row.source_reference,
+    capturedAt: row.captured_at,
+    rank: row.rank,
+  };
+}
+
+/** SQLITE_ERROR is what FTS5 reports for a malformed query. */
+export function isQueryError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "errcode" in error &&
+    error.errcode === 1
+  );
 }
 
 export function searchRecords(
@@ -582,16 +675,7 @@ export function searchRecords(
     } catch {
       throw new KnowledgeInputError("Invalid search query.");
     }
-    return rows.map((row, index) => ({
-      position: index + 1,
-      recordId: row.id,
-      title: row.title,
-      sourceType: row.source_type,
-      excerpt: row.excerpt,
-      sourceReference: row.source_reference,
-      capturedAt: row.captured_at,
-      rank: row.rank,
-    }));
+    return rows.map(rowToSearchResult);
   } finally {
     connection.close();
   }
@@ -634,13 +718,30 @@ export interface RecordListFilter {
   limit?: number;
 }
 
-interface RecordListRow {
+export interface RecordListRow {
   id: string;
   source_type: KnowledgeSourceType;
   title: string | null;
   captured_at: string;
   source_reference: string;
   state: KnowledgeRecord["state"];
+}
+
+export function rowToListItem(row: RecordListRow): RecordListItem {
+  return {
+    id: row.id,
+    sourceType: row.source_type,
+    title: row.title,
+    capturedAt: row.captured_at,
+    sourceReference: row.source_reference,
+    state: row.state,
+  };
+}
+
+export function boundedListLimit(limit: number | undefined): number {
+  return limit !== undefined && Number.isInteger(limit) && limit > 0
+    ? Math.min(limit, 100)
+    : 20;
 }
 
 /**
@@ -653,12 +754,7 @@ export function listRecords(
   dataRoot: string,
   filter: RecordListFilter = {},
 ): RecordListItem[] {
-  const limit =
-    filter.limit !== undefined &&
-    Number.isInteger(filter.limit) &&
-    filter.limit > 0
-      ? Math.min(filter.limit, 100)
-      : 20;
+  const limit = boundedListLimit(filter.limit);
   const clauses = ["state = 'ready'"];
   const params: (string | number)[] = [];
   if (filter.sourceTypes !== undefined && filter.sourceTypes.length > 0) {
@@ -686,14 +782,7 @@ export function listRecords(
         LIMIT ?
       `)
       .all(...params, limit) as unknown as RecordListRow[];
-    return rows.map((row) => ({
-      id: row.id,
-      sourceType: row.source_type,
-      title: row.title,
-      capturedAt: row.captured_at,
-      sourceReference: row.source_reference,
-      state: row.state,
-    }));
+    return rows.map(rowToListItem);
   } finally {
     connection.close();
   }

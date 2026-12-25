@@ -9,17 +9,21 @@ import {
   KnowledgeInputError,
   type CaptureProvenance,
 } from "../knowledge/records.js";
-import {
-  processAudioRecord,
-  type AudioProcessingOptions,
-} from "../knowledge/audio-processing.js";
+import type { Transcription } from "../knowledge/transcription.js";
 import type { InboundMessage, MessagingProvider } from "./messaging.js";
+import {
+  failureReason,
+  FileUnreachableError,
+  isPassing,
+  isRetryable,
+} from "./retry.js";
 
 /**
  * Telegram capture orchestration (ADR-0005). Routes an inbound message to the
  * matching Phase 1 capture function with Telegram provenance attached. Success
  * is reported only after the durable record is committed; failures and refusals
- * are reported with a reason and never reported as success.
+ * are reported with a reason and never reported as success. A store that is away
+ * throws, so that the caller can try again.
  */
 
 export type CaptureStatus = "captured" | "duplicate" | "refused" | "failed";
@@ -28,13 +32,18 @@ export interface CaptureResult {
   status: CaptureStatus;
   recordId?: string;
   message: string;
+  /** For the log: why it failed, in words that quote nobody. */
+  failure?: string;
+  /** Present when the attachment could not be fetched but may be later. */
+  unreachable?: FileUnreachableError;
 }
 
 export interface CaptureDeps {
   dataRoot: string;
   tempRoot: string;
   provider: Pick<MessagingProvider, "downloadAttachment">;
-  audio?: AudioProcessingOptions;
+  /** Without it a recording is stored to be transcribed later. */
+  transcription?: Transcription;
 }
 
 export function captureProvenanceFor(
@@ -51,6 +60,11 @@ export function captureProvenanceFor(
         : { threadId: message.workspace.threadId }),
       messageId: message.messageId,
     },
+    author: {
+      id: message.senderId,
+      ...(message.senderName === undefined ? {} : { name: message.senderName }),
+    },
+    sentAt: message.timestamp,
   };
 }
 
@@ -107,12 +121,23 @@ export async function captureMessage(
     if (error instanceof KnowledgeInputError) {
       return { status: "refused", message: error.message };
     }
-    return {
-      status: "failed",
-      message: "Capture failed; the message was not stored. Please try again.",
-    };
+    if (isPassing(error)) {
+      throw error;
+    }
+    return captureFailed(error);
   }
 }
+
+function captureFailed(error: unknown): CaptureResult {
+  return {
+    status: "failed",
+    message: "Capture failed; the message was not stored. Please try again.",
+    failure: failureReason(error),
+  };
+}
+
+/** The record itself holds the details. */
+export const notTranscribed = "The recording could not be transcribed.";
 
 async function captureDownloaded(
   message: InboundMessage,
@@ -123,14 +148,24 @@ async function captureDownloaded(
   if (attachment === undefined) {
     return { status: "refused", message: "No attachment to capture." };
   }
-  const bytes = await deps.provider.downloadAttachment(attachment);
-  mkdirSync(deps.tempRoot, { recursive: true });
+  let bytes: Uint8Array;
+  try {
+    bytes = await deps.provider.downloadAttachment(attachment);
+  } catch (error) {
+    return {
+      ...captureFailed(error),
+      ...(isRetryable(error)
+        ? { unreachable: new FileUnreachableError(error) }
+        : {}),
+    };
+  }
+  mkdirSync(deps.tempRoot, { recursive: true, mode: 0o700 });
   const fallback = adapter === "telegram-audio" ? "voice.ogg" : "document.bin";
   const tempPath = join(
     deps.tempRoot,
     `${message.messageId}-${safeName(attachment.originalName, fallback)}`,
   );
-  writeFileSync(tempPath, bytes);
+  writeFileSync(tempPath, bytes, { mode: 0o600 });
   try {
     const provenance = captureProvenanceFor(message, adapter);
     if (adapter === "telegram-document") {
@@ -142,23 +177,43 @@ async function captureDownloaded(
       };
     }
     const record = addAudio(deps.dataRoot, tempPath, provenance);
-    if (deps.audio === undefined) {
+    if (deps.transcription === undefined) {
       return {
         status: "captured",
         recordId: record.id,
         message: `Captured audio ${record.id}; transcription pending.`,
       };
     }
-    const processed = processAudioRecord(deps.dataRoot, record.id, deps.audio);
-    return {
-      status: processed.record.state === "failed" ? "failed" : "captured",
-      recordId: record.id,
-      message:
-        processed.record.state === "ready"
-          ? `Captured and transcribed audio ${record.id}.`
-          : `Captured audio ${record.id}; transcription ${processed.record.state}.`,
-    };
+    return await transcribed(record.id, deps.transcription);
   } finally {
     rmSync(tempPath, { force: true });
+  }
+}
+
+/** The recording is stored by now, whatever comes of its words. */
+async function transcribed(
+  recordId: string,
+  transcription: Transcription,
+): Promise<CaptureResult> {
+  const failed = (failure: string): CaptureResult => ({
+    status: "failed",
+    recordId,
+    message: `Captured audio ${recordId}; transcription failed.`,
+    failure,
+  });
+  try {
+    const { record } = await transcription.run(recordId);
+    return record.state === "ready"
+      ? {
+          status: "captured",
+          recordId,
+          message: `Captured and transcribed audio ${recordId}.`,
+        }
+      : failed(notTranscribed);
+  } catch (error) {
+    if (isPassing(error)) {
+      throw error;
+    }
+    return failed(failureReason(error));
   }
 }

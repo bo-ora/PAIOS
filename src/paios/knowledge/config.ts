@@ -9,10 +9,7 @@ import {
 } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
 
-export const knowledgeDataRootEnvironment = "PAIOS_DATA_ROOT";
-export const ffmpegPathEnvironment = "PAIOS_FFMPEG_PATH";
-export const whisperCliPathEnvironment = "PAIOS_WHISPER_CLI_PATH";
-export const whisperModelPathEnvironment = "PAIOS_WHISPER_MODEL_PATH";
+import { type Environment, setting } from "../settings.js";
 
 export class KnowledgeConfigurationError extends Error {}
 
@@ -107,12 +104,12 @@ export interface AudioToolConfiguration {
 
 export function resolveAudioToolConfiguration(
   repositoryRoot: string,
-  environment: Readonly<Record<string, string | undefined>>,
+  environment: Environment,
 ): AudioToolConfiguration {
-  const configuredFfmpeg = environment[ffmpegPathEnvironment]?.trim();
+  const configuredFfmpeg = environment[setting.ffmpegPath]?.trim();
   const configuredWhisperCli =
-    environment[whisperCliPathEnvironment]?.trim();
-  const configuredModel = environment[whisperModelPathEnvironment]?.trim();
+    environment[setting.whisperCliPath]?.trim();
+  const configuredModel = environment[setting.whisperModelPath]?.trim();
 
   return {
     ffmpeg:

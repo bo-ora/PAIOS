@@ -1,14 +1,11 @@
 import { createHash } from "node:crypto";
 import {
   chmodSync,
-  closeSync,
   copyFileSync,
   existsSync,
-  fsyncSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -28,6 +25,7 @@ import {
 } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 
+import { syncDirectory, syncFile } from "../durable-files.js";
 import { openKnowledgeDatabase } from "./database.js";
 import { rebuildSearchIndex } from "./records.js";
 import { revalidateIndexedSources } from "./repository-index.js";
@@ -76,33 +74,6 @@ function inspectEmptyDestination(path: string, description: string): boolean {
   }
   chmodSync(path, 0o700);
   return true;
-}
-
-function syncFile(path: string): void {
-  const descriptor = openSync(path, "r");
-  try {
-    fsyncSync(descriptor);
-  } finally {
-    closeSync(descriptor);
-  }
-}
-
-function syncDirectory(path: string): void {
-  try {
-    syncFile(path);
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? String(error.code)
-        : "";
-    if (
-      !["EACCES", "EBADF", "EINVAL", "EISDIR", "ENOTSUP", "EPERM"].includes(
-        code,
-      )
-    ) {
-      throw error;
-    }
-  }
 }
 
 function syncDirectoryTree(root: string): void {

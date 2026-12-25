@@ -107,15 +107,15 @@ if [ -d /Applications/Docker.app ]; then
 fi
 
 if has_command ffmpeg; then
-    pass "FFmpeg is available for the future audio slice"
+    pass "FFmpeg is available for voice messages"
 else
-    warn "FFmpeg is not installed; it is not required until audio normalization"
+    warn "FFmpeg is not installed; voice messages are not transcribed without it"
 fi
 
 if has_command whisper-cli; then
-    pass "whisper-cli is available for the future transcription slice"
+    pass "whisper-cli is available for voice messages"
 else
-    warn "whisper-cli is not installed; it is not required until transcription"
+    warn "whisper-cli is not installed; voice messages are not transcribed without it"
 fi
 
 if has_command codex; then

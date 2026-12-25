@@ -20,6 +20,7 @@ import {
   completeAudioProcessing,
 } from "./processing-attempts.js";
 import { getRecord } from "./records.js";
+import { isStorageFailure } from "./storage-failure.js";
 
 export interface AudioProcessingOptions {
   normalizer: AudioNormalizerOptions;
@@ -149,6 +150,10 @@ export function processAudioRecord(
       attempt,
     };
   } catch (error) {
+    // A full disk or a locked store says nothing about the recording.
+    if (isStorageFailure(error)) {
+      throw error;
+    }
     const completedAt = now().toISOString();
     const message =
       error instanceof Error

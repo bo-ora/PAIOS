@@ -20,6 +20,11 @@ export interface DialogueStore {
   setMode(key: string, mode: Mode): void;
   recentTurns(key: string, now?: number): Turn[];
   appendTurn(key: string, turn: Turn): void;
+  /**
+   * Says which model answers now. What was said to another one is forgotten, so
+   * that a model of a cloud never reads what a chat told a local one.
+   */
+  servedBy(key: string, model: string): void;
   lastRecordId(key: string): string | undefined;
   setLastRecordId(key: string, id: string): void;
 }
@@ -27,6 +32,7 @@ export interface DialogueStore {
 interface DialogueState {
   mode: Mode;
   turns: Turn[];
+  model?: string;
   lastRecordId?: string;
 }
 
@@ -75,6 +81,13 @@ export function createDialogueStore(
       if (state.turns.length > maxTurns) {
         state.turns.splice(0, state.turns.length - maxTurns);
       }
+    },
+    servedBy(key, model) {
+      const state = stateFor(key);
+      if (state.model !== undefined && state.model !== model) {
+        state.turns = [];
+      }
+      state.model = model;
     },
     lastRecordId(key) {
       return stateFor(key).lastRecordId;
