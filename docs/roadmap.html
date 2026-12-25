@@ -167,7 +167,6 @@
       "built": ["Silent group observer", "Memory sealed per chat", "People, permissions, profiles", "Telegram history import", "Web search, calendar, reminders", "Scheduler and morning brief", "Compact rich reports", "Local or subscription model", "One-command start and guides"],
       "left": [
         "Pull request and CI, not yet run",
-        {"text": "Approve the push of the latest fixes", "owner": true},
         {"text": "Live checks: Telegram, Google, real model", "owner": true}
       ],
       "done": ["Every scenario passes, none open", "All checks green", "Owner's live checks pass"],
@@ -393,7 +392,8 @@ const informs = (phase) => phases.filter((other) => other.informedBy.includes(ph
 // Free to begin: what it depends on is completed. A phase that depends on nothing
 // but learns from other phases waits for those.
 function canStart(phase) {
-  if (isDone(phase) || phase.status === "in-progress") return false;
+  // Only a phase that has not started can start: not one that is blocked or deferred.
+  if (!["provisional", "proposed", "refining", "approved"].includes(phase.status)) return false;
   return phasesOf(phase.dependsOn.length ? phase.dependsOn : phase.informedBy).every(isDone);
 }
 function builtShare(phase) {

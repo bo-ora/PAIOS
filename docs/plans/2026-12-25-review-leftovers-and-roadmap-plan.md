@@ -1,6 +1,6 @@
 # Staged Build Plan: Close the nine findings left open by the review cap
 
-Status: Approved
+Status: Completed
 Date: 2026-12-25
 
 ## Context
@@ -233,3 +233,40 @@ and validation; neither is a task here. Review fix rounds are capped at
 three, by the owner's rule. No scenario wording is approved or changed by
 this plan. The executor stores the approved plan at
 `docs/plans/2026-12-25-review-leftovers-and-roadmap-plan.md`.
+
+## Outcome
+
+Deviations: the bar-height test (AC-7) was done with Task 2, which owns the
+same file. Added beyond the tasks, test first: `build-loop-usage.mjs` reads
+a refused window as full and a warned one as nearly full.
+
+### Review
+
+Two rounds: rules, design, and a code review in the first. Round 1 raised
+15 findings after merging; 13 fixed, 2 recorded as tech debt (TD-023,
+TD-024). Round 2 raised nothing critical or high: rules none, design one
+medium (TD-024) and two low, both fixed.
+
+Fixed after review: the roadmap page and validation took dependencies from
+the diagram, not the table; the page listed finished work as open;
+validation did not check the current phase, titles, required fields or
+scenario counts; `start` could show a model notice that a later `/model`
+had made untrue; a usage warning was read as a full window; two functions
+were overlong.
+
+### Evidence
+
+- Gate at `9e6c48b`, run by an independent validator on 2026-12-25:
+  `npm run lint`, `npm run typecheck`, `npm run lint:features` (77
+  scenarios, 0 `@wip`), `npm test` (1045 pass, 0 fail),
+  `python3 -m unittest discover -s tests` (60 pass),
+  `python3 scripts/validate_repository.py .`, `git diff --check`.
+- `git diff --exit-code 1be10f0 -- 'tests/assistant/*.feature'`: no change.
+- Roadmap page opened in a browser at 1280x800, light and dark; all ten
+  tiles open their detail; no network request. Keyboard selection was not
+  exercised.
+- Mutation evidence, by the implementers, reverted afterwards: a fake
+  transcription storing other words fails "Stores a voice message as text";
+  an aliased `getRecord` import under `src/paios/telegram/` fails the
+  import check; inverted bar heights fail the bar test.
+- Nothing pushed: `origin/telegram-assistant` is still at `1be10f0`.
