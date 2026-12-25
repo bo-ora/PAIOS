@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -20,7 +21,10 @@ import {
 import { formatHuman } from "../../src/paios/format.js";
 import type { FetchLike } from "../../src/paios/http-fetch.js";
 import { addNote } from "../../src/paios/knowledge/records.js";
+import { createPeople, Grant } from "../../src/paios/people/people.js";
 import { stopOnSignals } from "../../src/paios/stop-signal.js";
+import type { MainModel } from "../../src/paios/synthesis/select.js";
+import { createChatRegistry } from "../../src/paios/telegram/chat-registry.js";
 import { createSpool } from "../../src/paios/telegram/spool.js";
 import type { ProjectStatus } from "../../src/paios/types.js";
 import {
@@ -492,42 +496,85 @@ test("telegram doctor counts the trusted people without naming them", async () =
   assert.doesNotMatch(output, /wife|222/);
 });
 
-test("telegram serve says at startup when no owner is set", async () => {
+/** What serve prints until its first poll, with this memory and these settings. */
+async function startupOutput(
+  dataRoot: string,
+  settings: Record<string, string>,
+): Promise<string> {
   const { root } = fixture();
+  const captured = captureIo();
+  const stop = stoppingPoll(() => true);
+  assert.equal(
+    await runCliAsync(["telegram", "serve"], root, captured.io, {
+      environment: {
+        TELEGRAM_BOT_TOKEN: "123:abc",
+        TELEGRAM_ALLOWED_CHAT_IDS: "100",
+        PAIOS_DATA_ROOT: dataRoot,
+        ...settings,
+      },
+      stdin: () => "",
+      fetch: () => stop.poll(),
+      signal: stop.signal,
+    }),
+    0,
+  );
+  return captured.stdout.join("");
+}
+
+test("telegram serve says at startup when no owner is set", async () => {
   const dataRoot = mkdtempSync(join(tmpdir(), "paios-cli-serve-"));
   try {
-    const startupOutput = async (
-      owner: Record<string, string>,
-    ): Promise<string> => {
-      const captured = captureIo();
-      const stop = stoppingPoll(() => true);
-      assert.equal(
-        await runCliAsync(["telegram", "serve"], root, captured.io, {
-          environment: {
-            TELEGRAM_BOT_TOKEN: "123:abc",
-            TELEGRAM_ALLOWED_CHAT_IDS: "100",
-            PAIOS_DATA_ROOT: dataRoot,
-            ...owner,
-          },
-          stdin: () => "",
-          fetch: () => stop.poll(),
-          signal: stop.signal,
-        }),
-        0,
-      );
-      return captured.stdout.join("");
-    };
-    assert.match(await startupOutput({}), /TELEGRAM_OWNER_ID is not set/);
+    assert.match(await startupOutput(dataRoot, {}), /TELEGRAM_OWNER_ID is not set/);
     assert.doesNotMatch(
-      await startupOutput({ TELEGRAM_OWNER_ID: "100" }),
+      await startupOutput(dataRoot, { TELEGRAM_OWNER_ID: "100" }),
       /TELEGRAM_OWNER_ID/,
     );
     assert.match(
-      await startupOutput({
+      await startupOutput(dataRoot, {
         TELEGRAM_OWNER_ID: "100",
         PAIOS_MAIN_MODEL: "claude-subscription",
       }),
       /leave this machine\..*morning brief.*own messages.*once a day/,
+    );
+  } finally {
+    rmSync(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test("telegram serve names the model that the owner chose for the private chat", async () => {
+  const dataRoot = mkdtempSync(join(tmpdir(), "paios-cli-serve-"));
+  try {
+    const people = createPeople(dataRoot, { ownerId: "100" });
+    const grant = people.authorize(people.identify("100"), "manage permissions");
+    assert.ok(grant instanceof Grant);
+    const startsWith = (main: MainModel, chosen: MainModel): Promise<string> => {
+      createChatRegistry(dataRoot).chooseModel(
+        grant,
+        { channel: "telegram", chatId: "100" },
+        chosen,
+      );
+      return startupOutput(dataRoot, { TELEGRAM_OWNER_ID: "100", PAIOS_MAIN_MODEL: main });
+    };
+    assert.match(
+      await startsWith("local", "claude-subscription"),
+      /private chat is served by claude-subscription: .*leave this machine\..*morning brief/,
+    );
+    assert.doesNotMatch(
+      await startsWith("claude-subscription", "local"),
+      /leave this machine|morning brief/,
+    );
+  } finally {
+    rmSync(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test("telegram serve starts with a store that cannot be read, and does not guess the model", async () => {
+  const dataRoot = mkdtempSync(join(tmpdir(), "paios-cli-serve-"));
+  try {
+    writeFileSync(join(dataRoot, "knowledge.sqlite"), "not a database at all");
+    assert.match(
+      await startupOutput(dataRoot, { TELEGRAM_OWNER_ID: "100" }),
+      /not known which model serves the owner's private chat/,
     );
   } finally {
     rmSync(dataRoot, { recursive: true, force: true });

@@ -31,8 +31,8 @@ const policy = [
   "form-action 'none'",
 ].join("; ");
 
-/** As much of a message as a report is made from. */
-export const maxQuoteLength = 600;
+/** As much of a message as stands in for a part without details. */
+const maxExcerptLength = 600;
 const maxNameLength = 60;
 
 /** Without control characters and marks that turn the direction of a text. */
@@ -54,11 +54,11 @@ export function escapeText(text: string): string {
 
 export const oneLine = (text: string): string => plain(text).replace(/\s+/gu, " ").trim();
 
-function clipQuote(text: string): string {
+function excerptOf(text: string): string {
   const characters = [...text];
-  return characters.length <= maxQuoteLength
+  return characters.length <= maxExcerptLength
     ? text
-    : `${characters.slice(0, maxQuoteLength).join("")}…`;
+    : `${characters.slice(0, maxExcerptLength).join("")}…`;
 }
 
 function pointsOf(details: string): string[] {
@@ -137,7 +137,7 @@ const templates: Record<
 function sourceList(sources: readonly ReportSource[]): string {
   const items = sources.map(
     ({ label, text }, index) =>
-      `<li class="source"><p class="label">${index + 1}. ${escapeText(oneLine(label))}</p><p class="quote">${escapeText(clipQuote(text))}</p></li>`,
+      `<li class="source"><p class="label">${index + 1}. ${escapeText(oneLine(label))}</p><p class="quote">${escapeText(text)}</p></li>`,
   );
   return `<details class="sources"><summary class="head"><span class="listname">Sources (${sources.length})</span></summary><div class="body"><ol class="sourcelist">${items.join("")}</ol></div></details>`;
 }
@@ -175,7 +175,7 @@ export function renderReport(
         heading: fitHeading(oneLine(heading)),
         ...(date === undefined ? {} : { date }),
         // A part must have something to unfold.
-        points: points.length > 0 ? points : own.map(({ text }) => oneLine(clipQuote(text))),
+        points: points.length > 0 ? points : own.map(({ text }) => oneLine(excerptOf(text))),
         numbers: own.map(({ index }) => index + 1),
       };
     },

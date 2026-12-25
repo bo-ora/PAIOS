@@ -382,6 +382,17 @@ test("a message is read to its end", async () => {
   assert.doesNotMatch(text, /left out/);
 });
 
+test("the source list quotes a long message to its end", async () => {
+  const { save, make } = desk();
+  const said = `Lyon ${"by train ".repeat(220)}for 4711 euros`;
+  save(said);
+  const { file } = await make("a report on the Lyon trip", lyon, {
+    ...written, details1: "It costs 4711 euros", notes1: "1",
+  });
+  assert.ok(file !== undefined && "content" in file);
+  assert.deepEqual(classed(readPage(file.content), "quote").map(textIn), [said]);
+});
+
 test("there is no report when nothing on the subject fits", async () => {
   for (const wish of [lyon, everything]) {
     const { save, make, asked } = desk();

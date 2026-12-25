@@ -559,3 +559,18 @@ test("the recent list tells when a message was sent, not when it was imported", 
   ]);
   assert.match(await say("recent"), /\(message, 2024-03-02 00:30\)/);
 });
+
+test("in assist mode a summary without a period is made from the conversation before it", async () => {
+  const { say, synthesis } = bench((text) => ({
+    request: text.startsWith("summarize") ? "summarize" : "ask",
+  }));
+  await say("/assist");
+  await say("where could we go in May?");
+  assert.equal(await say("summarize what we talked about"), "[assist] open conversational reply");
+  assert.deepEqual(
+    synthesis.converseCalls.at(-1)?.context.map(({ text }) => text),
+    ["where could we go in May?", "[assist] open conversational reply"],
+  );
+  // What asks for stored facts is never answered from the conversation.
+  assert.match(await say("summarize my plans"), /^Tell me what to summarize/);
+});

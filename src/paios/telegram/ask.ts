@@ -346,7 +346,7 @@ export async function summarizeRecords(
 // advice modals with a bare subject ("can/could/should/would/will I …",
 // "was/were/am I …"), and bare "I have/had" ("I have a question …"), which are
 // ordinary conversational requests rather than questions about stored facts.
-const personalFactPattern =
+export const personalFactPattern =
   /\b(my|mine)\b|\b(do|does|did)\s+i\s+(have|had|noted?|recorded?|saved?|wrote|written|said|mentioned?|told|logged?|captured?)\b|\bi\s+(noted|recorded|saved|wrote|said|mentioned|told|logged|captured)\b|\b(have|has|had)\s+i\b/i;
 
 export interface ConversationDeps extends ScopedMemory {

@@ -962,6 +962,7 @@ in the request. Questions and commands to the bot are left out.
 looked at, and `summarize my recent notes` the newest five. If you name a topic,
 as in "summarize our hotel options", the bot answers it like a question. If it finds
 nothing on that, as with "summarize this chat", it asks you to name a period or a record.
+In `/assist` mode it summarizes the conversation you just had with it instead.
 
 One summary reads up to 10,000 characters. If there is more, the bot summarizes the
 newest messages that fit and says how many it left out. A single record that is

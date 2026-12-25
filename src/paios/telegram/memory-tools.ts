@@ -5,6 +5,7 @@ import {
   findRecords,
   handleConversation,
   leftOutNotice,
+  personalFactPattern,
   recentRecords,
   summarizeRecords,
   type SummarizeOutcome,
@@ -161,14 +162,22 @@ export async function converse(
   };
 }
 
-/** Answers a wish for a summary that names no period from what is said on its topic. */
+/**
+ * Answers a wish for a summary that names no period from what is said on its
+ * topic, or from the open conversation it follows.
+ */
 export async function summarizeTopic(
   grant: AskGrant,
   chat: ChatContext,
   words: string,
 ): Promise<ProcessedReply> {
   Grant.require(grant, "ask");
-  return findRecords(chat, words).total === 0
+  const { store, key } = chat;
+  const followsTalk =
+    store.getMode(key) === "assist" &&
+    !personalFactPattern.test(words) &&
+    store.recentTurns(key).length > 0;
+  return !followsTalk && findRecords(chat, words).total === 0
     ? { text: whatToSummarize }
     : converse(grant, chat, words);
 }

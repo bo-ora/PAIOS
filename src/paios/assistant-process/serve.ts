@@ -8,6 +8,7 @@ import { createGmail } from "../google/gmail.js";
 import { collectAudioDiagnostics } from "../knowledge/audio-diagnostics.js";
 import { createChatMemory } from "../knowledge/chat-memory.js";
 import { resolveAudioToolConfiguration } from "../knowledge/config.js";
+import { isStorageFailure } from "../knowledge/storage-failure.js";
 import {
   createWorkerTranscription,
   type Transcription,
@@ -18,7 +19,11 @@ import { secretValues, setting } from "../settings.js";
 import { createClaudeCode } from "../synthesis/claude-code.js";
 import { createModels } from "../synthesis/select.js";
 import { runModel } from "../synthesis/subprocess.js";
-import { type AssistantDeps, runAssistant } from "../telegram/assistant.js";
+import {
+  type AssistantDeps,
+  modelOf,
+  runAssistant,
+} from "../telegram/assistant.js";
 import { createChatRegistry } from "../telegram/chat-registry.js";
 import {
   resolveGoogleConfig,
@@ -68,6 +73,30 @@ function transcriptionIfReady(
       temporaryRoot,
     },
   });
+}
+
+/** Says when the owner's private chat leaves this machine; one line or none. */
+function modelNotice(
+  ownerId: string | undefined,
+  deps: Pick<AssistantDeps, "models" | "chats" | "people">,
+): string {
+  if (ownerId === undefined) {
+    const { main } = deps.models;
+    return main === "local"
+      ? ""
+      : `The main model ${main} serves nobody: it is for the owner's private chat.\n`;
+  }
+  try {
+    const model = modelOf({ channel: "telegram", chatId: ownerId }, deps);
+    return model === "local"
+      ? ""
+      : `The owner's private chat is served by ${model}: its questions and the stored text needed to answer them leave this machine. ${briefNotice}\n`;
+  } catch (error) {
+    if (!isStorageFailure(error)) {
+      throw error;
+    }
+    return "The store cannot be read now, so it is not known which model serves the owner's private chat. Send /model there to see it.\n";
+  }
 }
 
 /** Is the assistant, in this process, until it is told to stop. */
@@ -169,13 +198,7 @@ export async function serveAssistant(
         `${setting.telegramOwner} is not set: no chat can read notes from the terminal or indexed files.\n`,
       );
     }
-    if (modelConfig.main !== "local") {
-      io.stdout(
-        telegramConfig.ownerId === undefined
-          ? `The main model ${modelConfig.main} serves nobody: it is for the owner's private chat.\n`
-          : `The owner's private chat is served by ${modelConfig.main}: its questions and the stored text needed to answer them leave this machine. ${briefNotice}\n`,
-      );
-    }
+    io.stdout(modelNotice(telegramConfig.ownerId, deps));
     if (webSearch !== undefined) {
       io.stdout(
         `Web search is on: the words of a person who asks for it leave this machine through ${webSearch}.\n`,

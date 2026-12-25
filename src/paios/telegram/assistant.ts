@@ -301,7 +301,10 @@ function showPermissions(
   });
 }
 
-function modelOf({ chatId, channel }: Workspace, deps: AssistantDeps): MainModel {
+export function modelOf(
+  { chatId, channel }: Workspace,
+  deps: Pick<AssistantDeps, "models" | "chats" | "people">,
+): MainModel {
   return modelForChat(deps.models.main, {
     chosen: deps.chats.modelOf({ channel, chatId }),
     isOwnersPrivate: deps.people.identify(chatId).role === "owner",
