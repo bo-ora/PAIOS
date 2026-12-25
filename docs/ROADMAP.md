@@ -1,8 +1,8 @@
 # PAIOS Roadmap
 
 Status: Active  
-Last reviewed: 2026-06-25
-Next scheduled review: 2026-07-22
+Last reviewed: 2026-12-25
+Next scheduled review: 2027-01-25
 
 This file is the authoritative source for project phases, their state, user
 value, deliverables, dependencies, and exit criteria. The Mermaid diagram is a
@@ -23,6 +23,13 @@ visual projection of the phase table. If they disagree, the table wins.
   one important fixed), recorded live local smoke (voice A/B + Ollama multi-turn
   + summarize-refusal fix), and the 2026-06-24 roadmap/vision review.
 - Next candidate: **Phase 4 — Health Journal** (Garmin-driven data foundation)
+- Executing since 2026-12-24: **Phase 9 — Telegram Family Assistant**, pulled
+  ahead of Phases 4–8 at the owner's direction. It extends the Phase 2–3
+  assistant. The build is complete since 2026-12-25: all 77 scenarios in
+  `tests/assistant/` pass. The phase stays `in-progress` until the owner has done
+  the live checks listed in `docs/plans/telegram-assistant-build.md`, because no
+  real Telegram, model, or Google account was used in the build. Requirements:
+  `docs/requirements/telegram-assistant-goal.md`.
 - Redefine + reorder (2026-06-25): Phase 4 is **redefined** from a manual health
   journal to the **Garmin-driven health data foundation** — the user does not
   want manual entry and owns a Garmin Vivoactive 6 (arriving 2026-06-27). Scope
@@ -66,8 +73,10 @@ flowchart LR
     P6["Phase 6<br/>Durable Personal Automation<br/>PROVISIONAL"]
     P7["Phase 7<br/>Semantic Memory<br/>PROVISIONAL"]
     P8["Phase 8<br/>Personal Operations<br/>PROVISIONAL"]
+    P9["Phase 9<br/>Telegram Family Assistant<br/>IN PROGRESS"]
 
     P0 --> P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7 --> P8
+    P3 --> P9
 ```
 
 ## Phase Table
@@ -83,6 +92,7 @@ flowchart LR
 | **6 — Durable Personal Automation** | `provisional` | Run long-lived personal workflows that survive interruptions. | Scheduling; approval gates; checkpoints; retries; resumability; execution history; cancellation; failure recovery. | Phase 0; informed by real Phase 1–5 workflows | A useful multi-step workflow survives restart and recoverable failures without losing approved state or history. |
 | **7 — Semantic Memory** | `provisional` | Discover related knowledge that keyword search misses. | Embeddings; semantic retrieval; entity/relationship linking; rebuildable indexes; retrieval evaluation. | Phase 1 with documented lexical-search failures | Semantic retrieval improves an approved evaluation set while source records remain authoritative and indexes remain rebuildable. |
 | **8 — Personal Operations** | `provisional` | Extend PAIOS into a broader personal executive assistant. | Personal CRM; project and recurring-workflow management; dashboards; mobile interfaces; cross-domain planning. | Validated needs from earlier phases | At least one broader personal-operations workflow delivers repeatable value without weakening privacy, portability, or replaceability. |
+| **9 — Telegram Family Assistant** | `in-progress` | Use one Telegram messenger, with topic chats shared with family, as a private assistant that remembers each chat and acts when pinged. | Silent group observer; memory sealed per chat; people and permissions enforced in code; trusted-person profiles; Telegram export import; web search, calendar, reminders; scheduler and morning brief; compact rich reports; selectable local or subscription model; one-command start and full operating docs. | Phases 2–3 | Every scenario in `tests/assistant/` passes with no `@wip` tag, all checks are green, and the owner's live checks listed in the build plan pass. |
 
 ## State Definitions
 
