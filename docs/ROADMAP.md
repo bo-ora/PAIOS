@@ -10,11 +10,14 @@ visual projection of the phase table. If they disagree, the table wins.
 
 ## Current Position
 
-- Current phase: **Phase 4 — Health Journal** (approved, implementation-gated)
-- State: **approved** — requirements approved 2026-06-25; implementation is
-  gated on a real Garmin Connect export being available (~2026-06-30), since the
-  export format fixes the concrete metric set and FIT-parser choice. See
-  `docs/requirements/phase-4-health-journal.md`.
+- Current phase: **Phase 9 — Telegram Family Assistant**, pulled ahead of
+  Phases 4–8 at the owner's direction on 2026-12-24. It extends the Phase 2–3
+  assistant. Requirements: `docs/requirements/telegram-assistant-goal.md`.
+- State: **in-progress** — the build is complete since 2026-12-25: all 77
+  scenarios in `tests/assistant/` pass. The phase stays `in-progress` until the
+  owner has done the live checks listed in
+  `docs/plans/telegram-assistant-build.md`, because no real Telegram, model, or
+  Google account was used in the build.
 - Last completed: **Phase 3 — Conversational Recall** (`completed` 2026-06-24) —
   recency/metadata recall, whole-record view and summaries, multi-turn dialogue
   with a grounded-default / opt-in-assist mode contract, and live-validated
@@ -22,14 +25,11 @@ visual projection of the phase table. If they disagree, the table wins.
   full faked-boundary gate (166 tests), an independent review (no critical/high;
   one important fixed), recorded live local smoke (voice A/B + Ollama multi-turn
   + summarize-refusal fix), and the 2026-06-24 roadmap/vision review.
-- Next candidate: **Phase 4 — Health Journal** (Garmin-driven data foundation)
-- Executing since 2026-12-24: **Phase 9 — Telegram Family Assistant**, pulled
-  ahead of Phases 4–8 at the owner's direction. It extends the Phase 2–3
-  assistant. The build is complete since 2026-12-25: all 77 scenarios in
-  `tests/assistant/` pass. The phase stays `in-progress` until the owner has done
-  the live checks listed in `docs/plans/telegram-assistant-build.md`, because no
-  real Telegram, model, or Google account was used in the build. Requirements:
-  `docs/requirements/telegram-assistant-goal.md`.
+- Next candidate: **Phase 4 — Health Journal** (Garmin-driven data foundation),
+  `approved` 2026-06-25. Implementation is gated on a real Garmin Connect export
+  being available (~2026-06-30), since the export format fixes the concrete
+  metric set and FIT-parser choice. See
+  `docs/requirements/phase-4-health-journal.md`.
 - Redefine + reorder (2026-06-25): Phase 4 is **redefined** from a manual health
   journal to the **Garmin-driven health data foundation** — the user does not
   want manual entry and owns a Garmin Vivoactive 6 (arriving 2026-06-27). Scope

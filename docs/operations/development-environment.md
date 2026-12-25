@@ -14,7 +14,7 @@ install packages or change machine configuration.
 | POSIX shell | `/bin/sh` | Run `lde.sh` and the `./paios` wrapper | `lde.sh`, `paios` |
 | Git | Any maintained release | Source control and status collection | Repository history and configuration |
 | Node.js | 24 or newer | TypeScript build and CLI runtime with `node:sqlite` | `package.json` engine |
-| npm | Bundled with supported Node | Install pinned development dependencies | `package-lock.json` |
+| npm | Bundled with supported Node | Install pinned runtime and development dependencies | `package-lock.json` |
 | Python | 3.9 or newer | Repository validation and Codex capture utilities | Standard-library scripts under `scripts/` |
 | Git identity | `user.name` and `user.email` | Local commits | User-level Git configuration |
 

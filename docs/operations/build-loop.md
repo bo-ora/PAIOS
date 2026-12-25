@@ -21,8 +21,9 @@ Per-round instructions: `scripts/build-loop-prompt.md`.
    `tests/assistant/` is still tagged `@wip`. A session saying it
    is done does not count.
 
-All 77 scenarios are bound to placeholder tests that fail. Removing a
-`@wip` tag without a real passing test turns the suite red.
+A scenario that is not built yet carries `@wip` and is bound to a placeholder
+test that fails. Removing the tag without a real passing test turns the suite
+red.
 
 ## Guards
 

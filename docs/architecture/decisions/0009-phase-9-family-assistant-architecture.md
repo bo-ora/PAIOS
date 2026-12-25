@@ -245,7 +245,9 @@ task distills new messages after they are stored.
   closed. Bots cannot list members, and a count cannot miss a silent guest.
 - An entry learned in a private chat is used in that chat only. Otherwise a
   note about a surprise gift could surface in the family chat. Entries from
-  shared chats are used in any trusted chat.
+  shared chats are used in any trusted chat on the local model. A chat with a
+  cloud model gets only the entries learned in that same chat, so nothing from
+  another chat goes to a provider (amended in chunk 12).
 - The size limit is enforced by code after the model condenses.
 
 ### 10. Reports

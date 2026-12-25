@@ -595,9 +595,9 @@ here, with the chunk that made them.
 - 9: Only `claude-subscription` can be set for web search. Codex 0.146.0 leaves the
   addresses of the pages out of its JSON output, so its links could come only from
   the model's text, which ADR-0009 §8 rules out.
-- 9: The search gets the words of the person in every chat, also in a chat on a
-  cloud model, where §8 would allow more. One rule is easier to trust, and the
-  query may reach other companies than the model's provider.
+- 9: The search gets only the words of the person in every chat, also in a chat on
+  a cloud model (§8). One rule is easier to trust, and the query may reach other
+  companies than the model's provider.
 - 9: Two models take part. Claude Code searches with its search tool alone and
   writes down what it found; the chat's own model answers from that and from the
   chat's memory. So the memory of a local chat stays on this machine.
